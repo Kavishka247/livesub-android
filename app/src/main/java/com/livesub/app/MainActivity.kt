@@ -4,14 +4,14 @@ import android.Manifest
 import android.app.Activity
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.media.projection.MediaProjectionManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
-import android.view.Gravity
 import android.view.ViewGroup
 import android.widget.*
-
+ 
 class MainActivity : Activity() {
     private val langs = listOf(
         "English" to "en-US", "Sinhala" to "si-LK", "Tamil" to "ta-IN",
@@ -64,40 +64,89 @@ class MainActivity : Activity() {
                 else status.text = "Floating window permission is ready."
             }
         }
-        val start = Button(this).apply {
-            text = "Start live subtitles"
-            setOnClickListener { startLive() }
+        val startMic = Button(this).apply {
+            text = "Start using microphone"
+            setOnClickListener { startMicrophoneMode() }
+        }
+        val startPlayback = Button(this).apply {
+            text = "Translate audio from video apps"
+            setOnClickListener { requestPlaybackCapture() }
         }
         val stop = Button(this).apply {
             text = "Stop"
-            setOnClickListener { stopService(Intent(this@MainActivity, SubtitleOverlayService::class.java)); status.text="Stopped" }
+            setOnClickListener {
+                stopService(Intent(this@MainActivity, SubtitleOverlayService::class.java))
+                status.text = "Stopped"
+            }
         }
         status = text("Status: Ready", 14f, 0xFF8FE3B0.toInt())
-        listOf(allow, start, stop, status).forEach {
+        listOf(allow, startMic, startPlayback, stop, status).forEach {
             root.addView(it, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin=dp(8) })
         }
-        root.addView(text("How to use: choose the spoken and target languages, allow the floating window, then tap Start. Keep the phone near the sound source. Switch to a video app; subtitles appear in a floating bar.", 13f, 0xFFD5DEEA.toInt()))
-        root.addView(text("Limitations: this version listens through the phone microphone, not directly from another app's internal audio. Results depend on Android speech recognition availability and the selected language. Some apps or device settings may prevent background microphone use.", 12f, 0xFFFFD18A.toInt()))
+        root.addView(text("Video-app audio mode needs Android 13 or newer and your approval of the screen/audio capture prompt. Some apps block capture, so it may not work with every video.", 13f, 0xFFD5DEEA.toInt()))
+        root.addView(text("Microphone mode listens through the phone microphone. Video-app mode uses Android playback capture where allowed. Speech recognition depends on the speech service installed on your phone; translation models may need downloading.", 12f, 0xFFFFD18A.toInt()))
         setContentView(ScrollView(this).apply { addView(root) })
     }
 
-    private fun startLive() {
+    private fun ensurePermissionsAndOverlay(): Boolean {
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
             requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 10)
-            status.text = "Allow microphone permission, then tap Start again."
-            return
+            status.text = "Allow microphone/audio permission, then try again."
+            return false
         }
         if (!Settings.canDrawOverlays(this)) {
             status.text = "Allow floating window permission first."
             startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
+            return false
+        }
+        return true
+    }
+
+    private fun selectedServiceIntent(action: String) = Intent(this, SubtitleOverlayService::class.java).apply {
+        this.action = action
+        putExtra(SubtitleOverlayService.EXTRA_SOURCE, langs[source.selectedItemPosition].second)
+        putExtra(SubtitleOverlayService.EXTRA_TARGET, langs[target.selectedItemPosition].second)
+    }
+
+    private fun startMicrophoneMode() {
+        if (!ensurePermissionsAndOverlay()) return
+        val i = selectedServiceIntent(SubtitleOverlayService.ACTION_START)
+        if (Build.VERSION.SDK_INT >= 26) startForegroundService(i) else startService(i)
+        status.text = "Starting microphone subtitles…"
+    }
+
+    private fun requestPlaybackCapture() {
+        if (Build.VERSION.SDK_INT < 33) {
+            status.text = "Video-app audio recognition requires Android 13 or newer. Use microphone mode on this Android version."
             return
         }
-        val i = Intent(this, SubtitleOverlayService::class.java).apply {
-            action = SubtitleOverlayService.ACTION_START
-            putExtra(SubtitleOverlayService.EXTRA_SOURCE, langs[source.selectedItemPosition].second)
-            putExtra(SubtitleOverlayService.EXTRA_TARGET, langs[target.selectedItemPosition].second)
+        if (Build.VERSION.SDK_INT < 29) {
+            status.text = "Android playback capture is not supported on this Android version."
+            return
+        }
+        if (!ensurePermissionsAndOverlay()) return
+        val manager = getSystemService(MediaProjectionManager::class.java)
+        startActivityForResult(manager.createScreenCaptureIntent(), REQUEST_PLAYBACK_CAPTURE)
+        status.text = "Approve the Android screen/audio capture prompt to continue."
+    }
+
+    @Deprecated("Android activity result API")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode != REQUEST_PLAYBACK_CAPTURE) return
+        if (resultCode != RESULT_OK || data == null) {
+            status.text = "Audio capture was not approved."
+            return
+        }
+        val i = selectedServiceIntent(SubtitleOverlayService.ACTION_START_PLAYBACK).apply {
+            putExtra(SubtitleOverlayService.EXTRA_PROJECTION_RESULT, resultCode)
+            putExtra(SubtitleOverlayService.EXTRA_PROJECTION_DATA, data)
         }
         if (Build.VERSION.SDK_INT >= 26) startForegroundService(i) else startService(i)
-        status.text = "Starting microphone and floating subtitles…"
+        status.text = "Starting video-app audio capture…"
+    }
+
+    companion object {
+        private const val REQUEST_PLAYBACK_CAPTURE = 12
     }
 }
