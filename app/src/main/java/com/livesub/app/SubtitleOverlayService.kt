@@ -442,11 +442,11 @@ class SubtitleOverlayService : Service() {
         if (phrase.isNullOrBlank()) return
         val from = TranslateLanguage.fromLanguageTag(sourceLocale.substringBefore("-"))
         val to = TranslateLanguage.fromLanguageTag(targetLocale.substringBefore("-"))
-        if (from == null) { showText("$phrase\nCould not identify a supported source language."); return }
-        if (to == null) { showText("$phrase\nThis output language is not supported by the current offline translator. Online AI translation is still required."); return }
+        if (from == null) { showText("Could not identify the spoken language."); return }
+        if (to == null) { showText("This output language needs the online translation service, which is not connected yet."); return }
         if (from == to) { showText(phrase); return }
         val requestId = ++translationRequestId
-        showText("$phrase\nPreparing translation…")
+        showText("Translating…")
         try {
             val pair = "${sourceLocale.substringBefore("-")}->${targetLocale.substringBefore("-")}"
             if (translator == null || translatorLanguagePair != pair) {
@@ -457,21 +457,21 @@ class SubtitleOverlayService : Service() {
                 translatorLanguagePair = pair
             }
             val activeTranslator = translator ?: run {
-                showText(phrase)
+                showText("Translation is unavailable.")
                 return
             }
             activeTranslator.downloadModelIfNeeded().addOnSuccessListener {
                 if (requestId != translationRequestId) return@addOnSuccessListener
                 activeTranslator.translate(phrase).addOnSuccessListener { result ->
-                    if (requestId == translationRequestId) showText("$phrase\n$result")
+                    if (requestId == translationRequestId) showText(result)
                 }.addOnFailureListener {
-                    if (requestId == translationRequestId) showText("$phrase\nTranslation failed. Check connection.")
+                    if (requestId == translationRequestId) showText("Translation failed. Please try again.")
                 }
             }.addOnFailureListener {
-                if (requestId == translationRequestId) showText("$phrase\nCould not download translation model.")
+                if (requestId == translationRequestId) showText("Could not download the translation model.")
             }
         } catch (_: Exception) {
-            if (requestId == translationRequestId) showText(phrase)
+            if (requestId == translationRequestId) showText("Translation is unavailable.")
         }
     }
 
