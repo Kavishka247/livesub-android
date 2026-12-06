@@ -342,7 +342,7 @@ class SubtitleOverlayService : Service() {
         if (from == null || to == null) { showText(phrase); return }
         if (from == to) { showText(phrase); return }
         val requestId = ++translationRequestId
-        showText("$phrase\\nPreparing translation…")
+        showText("$phrase\nPreparing translation…")
         try {
             val pair = "${sourceLocale.substringBefore("-")}->${targetLocale.substringBefore("-")}"
             if (translator == null || translatorLanguagePair != pair) {
@@ -359,12 +359,12 @@ class SubtitleOverlayService : Service() {
             activeTranslator.downloadModelIfNeeded().addOnSuccessListener {
                 if (requestId != translationRequestId) return@addOnSuccessListener
                 activeTranslator.translate(phrase).addOnSuccessListener { result ->
-                    if (requestId == translationRequestId) showText("$phrase\\n$result")
+                    if (requestId == translationRequestId) showText("$phrase\n$result")
                 }.addOnFailureListener {
-                    if (requestId == translationRequestId) showText("$phrase\\nTranslation failed. Check connection.")
+                    if (requestId == translationRequestId) showText("$phrase\nTranslation failed. Check connection.")
                 }
             }.addOnFailureListener {
-                if (requestId == translationRequestId) showText("$phrase\\nCould not download translation model.")
+                if (requestId == translationRequestId) showText("$phrase\nCould not download translation model.")
             }
         } catch (_: Exception) {
             if (requestId == translationRequestId) showText(phrase)
