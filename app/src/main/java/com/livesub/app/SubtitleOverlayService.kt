@@ -41,6 +41,10 @@ class SubtitleOverlayService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent?.action == "STOP") {
+            stopSelf()
+            return START_NOT_STICKY
+        }
         if (intent?.action == ACTION_START) {
             sourceLocale = intent.getStringExtra(EXTRA_SOURCE) ?: "en-US"
             targetLocale = intent.getStringExtra(EXTRA_TARGET) ?: "si-LK"
