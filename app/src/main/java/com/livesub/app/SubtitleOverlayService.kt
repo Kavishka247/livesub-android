@@ -184,20 +184,27 @@ class SubtitleOverlayService : Service() {
         recognizer?.destroy()
         active = true
         recognizer = SpeechRecognizer.createSpeechRecognizer(this).also { sr ->
-            sr.setRecognitionListener(object : RecognitionListener {
-                override fun onReadyForSpeech(params: Bundle?) { showText("Listening through microphone…") }
-                override fun onBeginningOfSpeech() {}
-                override fun onRmsChanged(rmsdB: Float) {}
-                override fun onBufferReceived(buffer: ByteArray?) {}
-                override fun onEndOfSpeech() {}
-                override fun onError(error: Int) {
-                    showText("Listening… speech service is reconnecting.")
-                    restart(sr)
+            // Use a proxy so newer Android speech services can deliver optional
+            // language-detection callbacks without breaking older API versions.
+            val listener = Proxy.newProxyInstance(
+                RecognitionListener::class.java.classLoader,
+                arrayOf(RecognitionListener::class.java)
+            ) { _, method, args ->
+                when (method.name) {
+                    "onReadyForSpeech" -> showText("Listening through microphone…")
+                    "onResults", "onPartialResults", "onSegmentResults" -> {
+                        handle(args?.firstOrNull() as? Bundle)
+                        if (method.name == "onResults") restart(sr)
+                    }
+                    "onLanguageDetection" -> updateDetectedLanguage(args?.firstOrNull() as? Bundle)
+                    "onError" -> {
+                        showText("Listening… speech service is reconnecting.")
+                        restart(sr)
+                    }
                 }
-                override fun onResults(results: Bundle?) { handle(results); restart(sr) }
-                override fun onPartialResults(partialResults: Bundle?) { handle(partialResults) }
-                override fun onEvent(eventType: Int, params: Bundle?) {}
-            })
+                null
+            } as RecognitionListener
+            sr.setRecognitionListener(listener)
             sr.startListening(recognitionIntent())
         }
     }
