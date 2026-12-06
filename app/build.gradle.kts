@@ -27,5 +27,4 @@ android {
 
 dependencies {
     implementation("com.google.mlkit:translate:17.0.3")
-    implementation("com.xdcobra.sherpa:sherpa-onnx:1.12.24")
 }
