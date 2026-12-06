@@ -17,8 +17,17 @@ class MainActivity : Activity() {
         "English" to "en-US", "Sinhala" to "si-LK", "Tamil" to "ta-IN",
         "Hindi" to "hi-IN", "Spanish" to "es-ES", "French" to "fr-FR",
         "German" to "de-DE", "Japanese" to "ja-JP", "Korean" to "ko-KR",
-        "Arabic" to "ar-SA", "Chinese" to "zh-CN", "Portuguese" to "pt-PT",
-        "Russian" to "ru-RU", "Italian" to "it-IT", "Bengali" to "bn-BD"
+        "Arabic" to "ar-SA", "Chinese (Mandarin)" to "zh-CN", "Portuguese" to "pt-PT",
+        "Russian" to "ru-RU", "Italian" to "it-IT", "Bengali" to "bn-BD",
+        "Dutch" to "nl-NL", "Turkish" to "tr-TR", "Thai" to "th-TH",
+        "Vietnamese" to "vi-VN", "Indonesian" to "id-ID", "Malay" to "ms-MY",
+        "Urdu" to "ur-PK", "Ukrainian" to "uk-UA", "Polish" to "pl-PL",
+        "Swedish" to "sv-SE", "Danish" to "da-DK", "Finnish" to "fi-FI",
+        "Norwegian" to "nb-NO", "Greek" to "el-GR", "Hebrew" to "he-IL",
+        "Czech" to "cs-CZ", "Romanian" to "ro-RO", "Hungarian" to "hu-HU",
+        "Bulgarian" to "bg-BG", "Croatian" to "hr-HR", "Serbian" to "sr-RS",
+        "Slovak" to "sk-SK", "Marathi" to "mr-IN", "Gujarati" to "gu-IN",
+        "Kannada" to "kn-IN", "Telugu" to "te-IN", "Persian" to "fa-IR"
     )
     private lateinit var source: Spinner
     private lateinit var target: Spinner
