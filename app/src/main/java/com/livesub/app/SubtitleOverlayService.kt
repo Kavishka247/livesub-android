@@ -28,6 +28,7 @@ import com.google.mlkit.nl.translate.Translator
 import com.google.mlkit.nl.translate.TranslatorOptions
 import com.google.mlkit.nl.translate.TranslateLanguage
 import java.io.OutputStream
+import java.lang.reflect.Proxy
 
 class SubtitleOverlayService : Service() {
     companion object {
@@ -250,21 +251,23 @@ class SubtitleOverlayService : Service() {
 
             val sr = SpeechRecognizer.createSpeechRecognizer(this)
             recognizer = sr
-            sr.setRecognitionListener(object : RecognitionListener {
-                override fun onReadyForSpeech(params: Bundle?) { showText("Capturing video-app audio…") }
-                override fun onBeginningOfSpeech() {}
-                override fun onRmsChanged(rmsdB: Float) {}
-                override fun onBufferReceived(buffer: ByteArray?) {}
-                override fun onEndOfSpeech() {}
-                override fun onError(error: Int) {
-                    showText("This phone's speech service may not support live audio input. Try microphone mode.")
-                    stopPlaybackCapture()
-                    stopSelf()
+            val playbackListener = Proxy.newProxyInstance(
+                RecognitionListener::class.java.classLoader,
+                arrayOf(RecognitionListener::class.java)
+            ) { _, method, args ->
+                when (method.name) {
+                    "onReadyForSpeech" -> showText("Capturing video-app audio…")
+                    "onSegmentResults", "onResults", "onPartialResults" ->
+                        handle(args?.firstOrNull() as? Bundle)
+                    "onError" -> {
+                        showText("This phone's speech service may not support live audio input. Try microphone mode.")
+                        stopPlaybackCapture()
+                        stopSelf()
+                    }
                 }
-                override fun onResults(results: Bundle?) { handle(results) }
-                override fun onPartialResults(partialResults: Bundle?) { handle(partialResults) }
-                override fun onEvent(eventType: Int, params: Bundle?) {}
-            })
+                null
+            } as RecognitionListener
+            sr.setRecognitionListener(playbackListener)
 
             val speechIntent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
                 putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
