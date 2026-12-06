@@ -2,6 +2,7 @@ package com.livesub.app
 
 import android.Manifest
 import android.app.Activity
+import android.app.AlertDialog
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.media.projection.MediaProjectionManager
@@ -31,6 +32,7 @@ class MainActivity : Activity() {
     )
     private lateinit var target: Spinner
     private lateinit var status: TextView
+    private var onlineTranslationAllowed = false
     private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -110,13 +112,25 @@ class MainActivity : Activity() {
         this.action = action
         putExtra(SubtitleOverlayService.EXTRA_SOURCE, "auto")
         putExtra(SubtitleOverlayService.EXTRA_TARGET, langs[target.selectedItemPosition].second)
+        putExtra(SubtitleOverlayService.EXTRA_ALLOW_ONLINE_TRANSLATION, onlineTranslationAllowed)
+    }
+
+    private fun confirmOnlineTranslation(onContinue: () -> Unit) {
+        AlertDialog.Builder(this)
+            .setTitle("Allow online translation?")
+            .setMessage("To translate languages not supported by the offline model (including Sinhala), LiveSub can send recognized speech text to MyMemory Translation over the internet. The free anonymous service has a daily character limit and translation quality or availability is not guaranteed. Continue with online translation?")
+            .setPositiveButton("Allow") { _, _ -> onlineTranslationAllowed = true; onContinue() }
+            .setNegativeButton("Offline only") { _, _ -> onlineTranslationAllowed = false; onContinue() }
+            .show()
     }
 
     private fun startMicrophoneMode() {
         if (!ensurePermissionsAndOverlay()) return
-        val i = selectedServiceIntent(SubtitleOverlayService.ACTION_START)
-        if (Build.VERSION.SDK_INT >= 26) startForegroundService(i) else startService(i)
-        status.text = "Starting microphone subtitles…"
+        confirmOnlineTranslation {
+            val i = selectedServiceIntent(SubtitleOverlayService.ACTION_START)
+            if (Build.VERSION.SDK_INT >= 26) startForegroundService(i) else startService(i)
+            status.text = "Starting microphone subtitles…"
+        }
     }
 
     private fun requestPlaybackCapture() {
@@ -129,9 +143,11 @@ class MainActivity : Activity() {
             return
         }
         if (!ensurePermissionsAndOverlay()) return
-        val manager = getSystemService(MediaProjectionManager::class.java)
-        startActivityForResult(manager.createScreenCaptureIntent(), REQUEST_PLAYBACK_CAPTURE)
-        status.text = "Approve the Android screen/audio capture prompt to continue."
+        confirmOnlineTranslation {
+            val manager = getSystemService(MediaProjectionManager::class.java)
+            startActivityForResult(manager.createScreenCaptureIntent(), REQUEST_PLAYBACK_CAPTURE)
+            status.text = "Approve the Android screen/audio capture prompt to continue."
+        }
     }
 
     @Deprecated("Android activity result API")
