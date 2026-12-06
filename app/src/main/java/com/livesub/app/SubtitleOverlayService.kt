@@ -4,8 +4,18 @@ import android.app.*
 import android.content.*
 import android.graphics.Color
 import android.graphics.PixelFormat
+import android.media.AudioAttributes
+import android.media.AudioFormat
+import android.media.AudioRecord
+import android.media.MediaRecorder
+import android.media.projection.MediaProjection
+import android.media.projection.MediaProjectionManager
 import android.os.Build
+import android.os.Bundle
+import android.os.Handler
 import android.os.IBinder
+import android.os.Looper
+import android.os.ParcelFileDescriptor
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
@@ -16,15 +26,21 @@ import com.google.mlkit.nl.translate.Translation
 import com.google.mlkit.nl.translate.Translator
 import com.google.mlkit.nl.translate.TranslatorOptions
 import com.google.mlkit.nl.translate.TranslateLanguage
+import java.io.OutputStream
 
 class SubtitleOverlayService : Service() {
     companion object {
         const val ACTION_START = "com.livesub.START"
+        const val ACTION_START_PLAYBACK = "com.livesub.START_PLAYBACK"
         const val EXTRA_SOURCE = "source_locale"
         const val EXTRA_TARGET = "target_locale"
+        const val EXTRA_PROJECTION_RESULT = "projection_result"
+        const val EXTRA_PROJECTION_DATA = "projection_data"
         private const val CHANNEL = "livesub_live"
         private const val NOTIFICATION_ID = 41
+        private const val SAMPLE_RATE = 16000
     }
+
     private var manager: WindowManager? = null
     private var subtitle: TextView? = null
     private var recognizer: SpeechRecognizer? = null
@@ -33,10 +49,17 @@ class SubtitleOverlayService : Service() {
     private var targetLocale = "si-LK"
     private var active = false
 
+    private var mediaProjection: MediaProjection? = null
+    private var projectionCallback: MediaProjection.Callback? = null
+    @Volatile private var playbackCaptureActive = false
+    private var playbackRecord: AudioRecord? = null
+    private var playbackThread: Thread? = null
+    private var playbackReadPipe: ParcelFileDescriptor? = null
+    private var playbackOutput: OutputStream? = null
+
     override fun onCreate() {
         super.onCreate()
         createNotificationChannel()
-        startForeground(NOTIFICATION_ID, notification())
         if (android.provider.Settings.canDrawOverlays(this)) showOverlay()
     }
 
@@ -45,12 +68,34 @@ class SubtitleOverlayService : Service() {
             stopSelf()
             return START_NOT_STICKY
         }
-        if (intent?.action == ACTION_START) {
-            sourceLocale = intent.getStringExtra(EXTRA_SOURCE) ?: "en-US"
-            targetLocale = intent.getStringExtra(EXTRA_TARGET) ?: "si-LK"
-            beginRecognition()
+        when (intent?.action) {
+            ACTION_START -> {
+                promoteToForeground(false)
+                sourceLocale = intent.getStringExtra(EXTRA_SOURCE) ?: "en-US"
+                targetLocale = intent.getStringExtra(EXTRA_TARGET) ?: "si-LK"
+                stopPlaybackCapture()
+                beginRecognition()
+            }
+            ACTION_START_PLAYBACK -> {
+                promoteToForeground(true)
+                sourceLocale = intent.getStringExtra(EXTRA_SOURCE) ?: "en-US"
+                targetLocale = intent.getStringExtra(EXTRA_TARGET) ?: "si-LK"
+                beginPlaybackCapture(intent)
+            }
         }
         return START_NOT_STICKY
+    }
+
+    private fun promoteToForeground(playback: Boolean) {
+        if (Build.VERSION.SDK_INT >= 29) {
+            val type = if (playback)
+                android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION
+            else
+                android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
+            startForeground(NOTIFICATION_ID, notification(), type)
+        } else {
+            startForeground(NOTIFICATION_ID, notification())
+        }
     }
 
     private fun createNotificationChannel() {
@@ -65,8 +110,8 @@ class SubtitleOverlayService : Service() {
             Intent(this, SubtitleOverlayService::class.java).setAction("STOP"),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         return Notification.Builder(this, CHANNEL)
-            .setContentTitle("LiveSub is listening")
-            .setContentText("Live speech subtitles are active. Tap Stop to finish.")
+            .setContentTitle("LiveSub is running")
+            .setContentText("Live subtitles are active. Tap Stop to finish.")
             .setSmallIcon(android.R.drawable.ic_btn_speak_now)
             .addAction(Notification.Action.Builder(null, "Stop", stop).build())
             .setOngoing(true).build()
@@ -103,15 +148,15 @@ class SubtitleOverlayService : Service() {
         active = true
         recognizer = SpeechRecognizer.createSpeechRecognizer(this).also { sr ->
             sr.setRecognitionListener(object : RecognitionListener {
-                override fun onReadyForSpeech(params: android.os.Bundle?) { showText("Listening…") }
+                override fun onReadyForSpeech(params: Bundle?) { showText("Listening through microphone…") }
                 override fun onBeginningOfSpeech() {}
                 override fun onRmsChanged(rmsdB: Float) {}
                 override fun onBufferReceived(buffer: ByteArray?) {}
                 override fun onEndOfSpeech() {}
                 override fun onError(error: Int) { restart(sr) }
-                override fun onResults(results: android.os.Bundle?) { handle(results); restart(sr) }
-                override fun onPartialResults(partialResults: android.os.Bundle?) { handle(partialResults) }
-                override fun onEvent(eventType: Int, params: android.os.Bundle?) {}
+                override fun onResults(results: Bundle?) { handle(results); restart(sr) }
+                override fun onPartialResults(partialResults: Bundle?) { handle(partialResults) }
+                override fun onEvent(eventType: Int, params: Bundle?) {}
             })
             sr.startListening(recognitionIntent())
         }
@@ -129,7 +174,163 @@ class SubtitleOverlayService : Service() {
         subtitle?.postDelayed({ if (active && recognizer === sr) try { sr.startListening(recognitionIntent()) } catch (_: Exception) {} }, 450)
     }
 
-    private fun handle(bundle: android.os.Bundle?) {
+    @Suppress("DEPRECATION")
+    private fun beginPlaybackCapture(startIntent: Intent) {
+        if (Build.VERSION.SDK_INT < 33) {
+            showText("Internal audio recognition requires Android 13 or newer.")
+            stopSelf()
+            return
+        }
+        if (!SpeechRecognizer.isRecognitionAvailable(this)) {
+            showText("No compatible speech recognition service is installed.")
+            stopSelf()
+            return
+        }
+
+        val resultCode = startIntent.getIntExtra(EXTRA_PROJECTION_RESULT, Activity.RESULT_CANCELED)
+        val consentData = if (Build.VERSION.SDK_INT >= 33)
+            startIntent.getParcelableExtra(EXTRA_PROJECTION_DATA, Intent::class.java)
+        else
+            startIntent.getParcelableExtra(EXTRA_PROJECTION_DATA) as? Intent
+        if (resultCode != Activity.RESULT_OK || consentData == null) {
+            showText("Screen/audio capture permission was not received.")
+            stopSelf()
+            return
+        }
+
+        try {
+            active = false
+            recognizer?.cancel()
+            recognizer?.destroy()
+            recognizer = null
+
+            val projectionManager = getSystemService(MediaProjectionManager::class.java)
+            val projection = projectionManager.getMediaProjection(resultCode, consentData)
+            mediaProjection = projection
+            projectionCallback = object : MediaProjection.Callback() {
+                override fun onStop() {
+                    stopPlaybackCapture(stopProjection = false)
+                    showText("Android stopped audio capture.")
+                    stopSelf()
+                }
+            }
+            projection.registerCallback(projectionCallback!!, Handler(Looper.getMainLooper()))
+
+            val captureConfig = android.media.AudioPlaybackCaptureConfiguration.Builder(projection)
+                .addMatchingUsage(AudioAttributes.USAGE_MEDIA)
+                .addMatchingUsage(AudioAttributes.USAGE_GAME)
+                .addMatchingUsage(AudioAttributes.USAGE_UNKNOWN)
+                .build()
+
+            val format = AudioFormat.Builder()
+                .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                .setSampleRate(SAMPLE_RATE)
+                .setChannelMask(AudioFormat.CHANNEL_IN_MONO)
+                .build()
+            val minBuffer = AudioRecord.getMinBufferSize(
+                SAMPLE_RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT
+            )
+            if (minBuffer <= 0) throw IllegalStateException("AudioRecord format is not supported")
+
+            val record = AudioRecord.Builder()
+                .setAudioFormat(format)
+                .setBufferSizeInBytes(maxOf(minBuffer * 2, SAMPLE_RATE))
+                .setAudioPlaybackCaptureConfig(captureConfig)
+                .build()
+            if (record.state != AudioRecord.STATE_INITIALIZED) {
+                record.release()
+                throw IllegalStateException("Could not initialize Android playback capture")
+            }
+
+            val pipe = ParcelFileDescriptor.createPipe()
+            playbackReadPipe = pipe[0]
+            playbackOutput = ParcelFileDescriptor.AutoCloseOutputStream(pipe[1])
+            playbackRecord = record
+
+            val sr = SpeechRecognizer.createSpeechRecognizer(this)
+            recognizer = sr
+            sr.setRecognitionListener(object : RecognitionListener {
+                override fun onReadyForSpeech(params: Bundle?) { showText("Capturing video-app audio…") }
+                override fun onBeginningOfSpeech() {}
+                override fun onRmsChanged(rmsdB: Float) {}
+                override fun onBufferReceived(buffer: ByteArray?) {}
+                override fun onEndOfSpeech() {}
+                override fun onError(error: Int) {
+                    showText("This phone's speech service may not support live audio input. Try microphone mode.")
+                    stopPlaybackCapture()
+                    stopSelf()
+                }
+                override fun onResults(results: Bundle?) { handle(results) }
+                override fun onPartialResults(partialResults: Bundle?) { handle(partialResults) }
+                override fun onEvent(eventType: Int, params: Bundle?) {}
+                override fun onSegmentResults(segmentResults: Bundle?) { handle(segmentResults) }
+                override fun onEndOfSegmentedSession() {}
+            })
+
+            val speechIntent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                putExtra(RecognizerIntent.EXTRA_LANGUAGE, sourceLocale)
+                putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+                putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
+                putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE, playbackReadPipe)
+                putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE_CHANNEL_COUNT, 1)
+                putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE_ENCODING, AudioFormat.ENCODING_PCM_16BIT)
+                putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE_SAMPLING_RATE, SAMPLE_RATE)
+                putExtra(RecognizerIntent.EXTRA_SEGMENTED_SESSION, RecognizerIntent.EXTRA_AUDIO_SOURCE)
+            }
+            sr.startListening(speechIntent)
+
+            record.startRecording()
+            if (record.recordingState != AudioRecord.RECORDSTATE_RECORDING)
+                throw IllegalStateException("Android did not start playback audio capture")
+            playbackCaptureActive = true
+            playbackThread = Thread({
+                val buffer = ByteArray(4096)
+                try {
+                    while (playbackCaptureActive) {
+                        val count = record.read(buffer, 0, buffer.size)
+                        if (count > 0) {
+                            playbackOutput?.write(buffer, 0, count)
+                            playbackOutput?.flush()
+                        } else if (count < 0) {
+                            break
+                        }
+                    }
+                } catch (_: Exception) {
+                    if (playbackCaptureActive) showText("Audio stream stopped. Check the source app's capture permissions.")
+                } finally {
+                    try { playbackOutput?.close() } catch (_: Exception) {}
+                    playbackOutput = null
+                    try { record.release() } catch (_: Exception) {}
+                    if (playbackRecord === record) playbackRecord = null
+                }
+            }, "LiveSubPlaybackAudio").apply { start() }
+            showText("Waiting for audio from the video app…")
+        } catch (e: Exception) {
+            showText("Could not start internal audio: ${e.message ?: "unsupported device"}")
+            stopPlaybackCapture()
+            stopSelf()
+        }
+    }
+
+    private fun stopPlaybackCapture(stopProjection: Boolean = true) {
+        playbackCaptureActive = false
+        try { playbackRecord?.stop() } catch (_: Exception) {}
+        try { playbackOutput?.close() } catch (_: Exception) {}
+        playbackOutput = null
+        try { playbackReadPipe?.close() } catch (_: Exception) {}
+        playbackReadPipe = null
+        val projection = mediaProjection
+        val callback = projectionCallback
+        if (projection != null && callback != null) {
+            try { projection.unregisterCallback(callback) } catch (_: Exception) {}
+        }
+        projectionCallback = null
+        mediaProjection = null
+        if (stopProjection) try { projection?.stop() } catch (_: Exception) {}
+    }
+
+    private fun handle(bundle: Bundle?) {
         val phrase = bundle?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()?.trim()
         if (phrase.isNullOrBlank()) return
         val from = TranslateLanguage.fromLanguageTag(sourceLocale.substringBefore("-"))
@@ -150,6 +351,7 @@ class SubtitleOverlayService : Service() {
 
     override fun onDestroy() {
         active = false
+        stopPlaybackCapture()
         recognizer?.cancel()
         recognizer?.destroy()
         recognizer = null
