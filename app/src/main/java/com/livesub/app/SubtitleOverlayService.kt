@@ -21,6 +21,7 @@ import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
 import android.view.Gravity
+import android.view.MotionEvent
 import android.view.WindowManager
 import android.widget.TextView
 import com.google.mlkit.nl.translate.Translation
@@ -134,10 +135,40 @@ class SubtitleOverlayService : Service() {
         }
         val type = if (Build.VERSION.SDK_INT >= 26) WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY else WindowManager.LayoutParams.TYPE_PHONE
         val params = WindowManager.LayoutParams(
-            WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.WRAP_CONTENT, WindowManager.LayoutParams.WRAP_CONTENT,
             type, WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
             PixelFormat.TRANSLUCENT
-        ).apply { gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL; y = 100 }
+        ).apply {
+            gravity = Gravity.TOP or Gravity.START
+            x = 16
+            y = (resources.displayMetrics.heightPixels * 0.70f).toInt()
+        }
+        subtitle?.maxWidth = (resources.displayMetrics.widthPixels - 32).coerceAtLeast(200)
+        var downRawX = 0f
+        var downRawY = 0f
+        var startX = 0
+        var startY = 0
+        subtitle?.setOnTouchListener { view, event ->
+            when (event.action) {
+                MotionEvent.ACTION_DOWN -> {
+                    downRawX = event.rawX
+                    downRawY = event.rawY
+                    startX = params.x
+                    startY = params.y
+                    true
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    val maxX = (resources.displayMetrics.widthPixels - view.width).coerceAtLeast(0)
+                    val maxY = (resources.displayMetrics.heightPixels - view.height).coerceAtLeast(0)
+                    params.x = (startX + event.rawX - downRawX).toInt().coerceIn(0, maxX)
+                    params.y = (startY + event.rawY - downRawY).toInt().coerceIn(0, maxY)
+                    try { manager?.updateViewLayout(view, params) } catch (_: Exception) {}
+                    true
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> true
+                else -> false
+            }
+        }
         try { manager?.addView(subtitle, params) } catch (_: Exception) {}
     }
 
