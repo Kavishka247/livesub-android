@@ -1,6 +1,7 @@
 package com.livesub.app
 
 import android.app.*
+import android.app.Activity
 import android.content.*
 import android.graphics.Color
 import android.graphics.PixelFormat
