@@ -11,7 +11,6 @@ import android.provider.Settings
 import android.view.Gravity
 import android.view.ViewGroup
 import android.widget.*
-import androidx.core.app.ActivityCompat
 
 class MainActivity : Activity() {
     private val langs = listOf(
@@ -30,9 +29,9 @@ class MainActivity : Activity() {
         super.onCreate(savedInstanceState)
         buildScreen()
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED)
-            ActivityCompat.requestPermissions(this, arrayOf(Manifest.permission.RECORD_AUDIO), 10)
+            requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 10)
         if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED)
-            ActivityCompat.requestPermissions(this, arrayOf(Manifest.permission.POST_NOTIFICATIONS), 11)
+            requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 11)
     }
 
     private fun buildScreen() {
