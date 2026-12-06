@@ -83,7 +83,7 @@ class MainActivity : Activity() {
 
     private fun startLive() {
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
-            ActivityCompat.requestPermissions(this, arrayOf(Manifest.permission.RECORD_AUDIO), 10)
+            requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 10)
             status.text = "Allow microphone permission, then tap Start again."
             return
         }
