@@ -193,12 +193,6 @@ class SubtitleOverlayService : Service() {
                 override fun onError(error: Int) { restart(sr) }
                 override fun onResults(results: Bundle?) { handle(results); restart(sr) }
                 override fun onPartialResults(partialResults: Bundle?) { handle(partialResults) }
-                override fun onLanguageDetection(results: Bundle?) {
-                    results?.getString(SpeechRecognizer.DETECTED_LANGUAGE)?.let { detected ->
-                        sourceLocale = detected
-                        showText("Detected: $detected")
-                    }
-                }
                 override fun onEvent(eventType: Int, params: Bundle?) {}
             })
             sr.startListening(recognitionIntent())
