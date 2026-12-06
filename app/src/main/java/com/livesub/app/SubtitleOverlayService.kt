@@ -160,6 +160,12 @@ class SubtitleOverlayService : Service() {
                 override fun onError(error: Int) { restart(sr) }
                 override fun onResults(results: Bundle?) { handle(results); restart(sr) }
                 override fun onPartialResults(partialResults: Bundle?) { handle(partialResults) }
+                override fun onLanguageDetection(results: Bundle?) {
+                    results?.getString(SpeechRecognizer.DETECTED_LANGUAGE)?.let { detected ->
+                        sourceLocale = detected
+                        showText("Detected: $detected")
+                    }
+                }
                 override fun onEvent(eventType: Int, params: Bundle?) {}
             })
             sr.startListening(recognitionIntent())
@@ -168,7 +174,10 @@ class SubtitleOverlayService : Service() {
 
     private fun recognitionIntent() = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
         putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-        putExtra(RecognizerIntent.EXTRA_LANGUAGE, sourceLocale)
+        if (Build.VERSION.SDK_INT >= 34) {
+            putExtra(RecognizerIntent.EXTRA_ENABLE_LANGUAGE_DETECTION, true)
+            putExtra(RecognizerIntent.EXTRA_ENABLE_LANGUAGE_SWITCH, RecognizerIntent.LANGUAGE_SWITCH_BALANCED)
+        }
         putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
         putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
     }
@@ -261,6 +270,12 @@ class SubtitleOverlayService : Service() {
                     "onReadyForSpeech" -> showText("Capturing video-app audio…")
                     "onSegmentResults", "onResults", "onPartialResults" ->
                         handle(args?.firstOrNull() as? Bundle)
+                    "onLanguageDetection" -> {
+                        (args?.firstOrNull() as? Bundle)?.getString(SpeechRecognizer.DETECTED_LANGUAGE)?.let { detected ->
+                            sourceLocale = detected
+                            showText("Detected: $detected")
+                        }
+                    }
                     "onError" -> {
                         showText("This phone's speech service may not support live audio input. Try microphone mode.")
                         stopPlaybackCapture()
@@ -273,7 +288,10 @@ class SubtitleOverlayService : Service() {
 
             val speechIntent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
                 putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-                putExtra(RecognizerIntent.EXTRA_LANGUAGE, sourceLocale)
+                if (Build.VERSION.SDK_INT >= 34) {
+                    putExtra(RecognizerIntent.EXTRA_ENABLE_LANGUAGE_DETECTION, true)
+                    putExtra(RecognizerIntent.EXTRA_ENABLE_LANGUAGE_SWITCH, RecognizerIntent.LANGUAGE_SWITCH_BALANCED)
+                }
                 putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
                 putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
                 putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE, playbackReadPipe)
@@ -339,7 +357,8 @@ class SubtitleOverlayService : Service() {
         if (phrase.isNullOrBlank()) return
         val from = TranslateLanguage.fromLanguageTag(sourceLocale.substringBefore("-"))
         val to = TranslateLanguage.fromLanguageTag(targetLocale.substringBefore("-"))
-        if (from == null || to == null) { showText(phrase); return }
+        if (from == null) { showText("$phrase\nCould not identify a supported source language."); return }
+        if (to == null) { showText("$phrase\nThis output language is not supported by the current offline translator. Online AI translation is still required."); return }
         if (from == to) { showText(phrase); return }
         val requestId = ++translationRequestId
         showText("$phrase\nPreparing translation…")
