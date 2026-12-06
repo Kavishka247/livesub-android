@@ -14,7 +14,7 @@ import android.widget.*
  
 class MainActivity : Activity() {
     private val langs = listOf(
-        "English" to "en-US", "Sinhala" to "si-LK", "Tamil" to "ta-IN",
+        "Sinhala" to "si-LK", "English" to "en-US", "Tamil" to "ta-IN",
         "Hindi" to "hi-IN", "Spanish" to "es-ES", "French" to "fr-FR",
         "German" to "de-DE", "Japanese" to "ja-JP", "Korean" to "ko-KR",
         "Arabic" to "ar-SA", "Chinese (Mandarin)" to "zh-CN", "Portuguese" to "pt-PT",
@@ -29,7 +29,6 @@ class MainActivity : Activity() {
         "Slovak" to "sk-SK", "Marathi" to "mr-IN", "Gujarati" to "gu-IN",
         "Kannada" to "kn-IN", "Telugu" to "te-IN", "Persian" to "fa-IR"
     )
-    private lateinit var source: Spinner
     private lateinit var target: Spinner
     private lateinit var status: TextView
     private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
@@ -53,17 +52,13 @@ class MainActivity : Activity() {
             TextView(this).apply { text=s; textSize=size; setTextColor(color); setPadding(0, dp(8), 0, dp(8)) }
         root.addView(text("LiveSub", 30f))
         root.addView(text("Floating live subtitles & translation", 15f, 0xFFB8C7DC.toInt()))
-        root.addView(text("Spoken language", 14f))
-        source = Spinner(this)
-        root.addView(source)
+        root.addView(text("Spoken language: Automatic detection", 14f, 0xFF8FE3B0.toInt()))
         root.addView(text("Translate into", 14f))
         target = Spinner(this)
         root.addView(target)
         val adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, langs.map { it.first })
-        source.adapter = adapter
         target.adapter = adapter
-        source.setSelection(0)
-        target.setSelection(1)
+        target.setSelection(0)
 
         val allow = Button(this).apply {
             text = "Allow floating window"
@@ -113,7 +108,7 @@ class MainActivity : Activity() {
 
     private fun selectedServiceIntent(action: String) = Intent(this, SubtitleOverlayService::class.java).apply {
         this.action = action
-        putExtra(SubtitleOverlayService.EXTRA_SOURCE, langs[source.selectedItemPosition].second)
+        putExtra(SubtitleOverlayService.EXTRA_SOURCE, "auto")
         putExtra(SubtitleOverlayService.EXTRA_TARGET, langs[target.selectedItemPosition].second)
     }
 
