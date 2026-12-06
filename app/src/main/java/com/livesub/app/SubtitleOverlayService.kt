@@ -293,6 +293,30 @@ class SubtitleOverlayService : Service() {
             playbackOutput = ParcelFileDescriptor.AutoCloseOutputStream(pipe[1])
             playbackRecord = record
 
+            // Also open the phone microphone so the stream can contain both sources.
+            // If simultaneous microphone recording is unavailable, keep playback capture running.
+            val micRecord = try {
+                AudioRecord.Builder()
+                    .setAudioSource(MediaRecorder.AudioSource.MIC)
+                    .setAudioFormat(format)
+                    .setBufferSizeInBytes(maxOf(minBuffer * 2, SAMPLE_RATE))
+                    .build()
+                    .also { mic ->
+                        if (mic.state != AudioRecord.STATE_INITIALIZED) {
+                            mic.release()
+                            throw IllegalStateException("Microphone recorder is unavailable")
+                        }
+                        mic.startRecording()
+                        if (mic.recordingState != AudioRecord.RECORDSTATE_RECORDING) {
+                            mic.release()
+                            throw IllegalStateException("Microphone recorder did not start")
+                        }
+                    }
+            } catch (_: Exception) {
+                null
+            }
+            playbackMicRecord = micRecord
+
             val sr = SpeechRecognizer.createSpeechRecognizer(this)
             recognizer = sr
             val playbackListener = Proxy.newProxyInstance(
