@@ -47,6 +47,8 @@ class SubtitleOverlayService : Service() {
     private var subtitle: TextView? = null
     private var recognizer: SpeechRecognizer? = null
     private var translator: Translator? = null
+    private var translatorLanguagePair: String? = null
+    @Volatile private var translationRequestId = 0L
     private var sourceLocale = "en-US"
     private var targetLocale = "si-LK"
     private var active = false
@@ -339,16 +341,34 @@ class SubtitleOverlayService : Service() {
         val to = TranslateLanguage.fromLanguageTag(targetLocale.substringBefore("-"))
         if (from == null || to == null) { showText(phrase); return }
         if (from == to) { showText(phrase); return }
-        showText(phrase + "\nTranslating…")
+        val requestId = ++translationRequestId
+        showText("$phrase\\nPreparing translation…")
         try {
-            translator?.close()
-            translator = Translation.getClient(TranslatorOptions.Builder().setSourceLanguage(from).setTargetLanguage(to).build())
-            translator?.downloadModelIfNeeded()?.addOnSuccessListener {
-                translator?.translate(phrase)?.addOnSuccessListener { result ->
-                    showText(result)
-                }?.addOnFailureListener { showText("Translation error. Check connection.") }
-            }?.addOnFailureListener { showText("Could not download language model.") }
-        } catch (_: Exception) { showText(phrase) }
+            val pair = "${sourceLocale.substringBefore("-")}->${targetLocale.substringBefore("-")}"
+            if (translator == null || translatorLanguagePair != pair) {
+                translator?.close()
+                translator = Translation.getClient(
+                    TranslatorOptions.Builder().setSourceLanguage(from).setTargetLanguage(to).build()
+                )
+                translatorLanguagePair = pair
+            }
+            val activeTranslator = translator ?: run {
+                showText(phrase)
+                return
+            }
+            activeTranslator.downloadModelIfNeeded().addOnSuccessListener {
+                if (requestId != translationRequestId) return@addOnSuccessListener
+                activeTranslator.translate(phrase).addOnSuccessListener { result ->
+                    if (requestId == translationRequestId) showText("$phrase\\n$result")
+                }.addOnFailureListener {
+                    if (requestId == translationRequestId) showText("$phrase\\nTranslation failed. Check connection.")
+                }
+            }.addOnFailureListener {
+                if (requestId == translationRequestId) showText("$phrase\\nCould not download translation model.")
+            }
+        } catch (_: Exception) {
+            if (requestId == translationRequestId) showText(phrase)
+        }
     }
 
     override fun onDestroy() {
@@ -357,8 +377,10 @@ class SubtitleOverlayService : Service() {
         recognizer?.cancel()
         recognizer?.destroy()
         recognizer = null
+        translationRequestId++
         translator?.close()
         translator = null
+        translatorLanguagePair = null
         subtitle?.let { try { manager?.removeView(it) } catch (_: Exception) {} }
         subtitle = null
         manager = null
