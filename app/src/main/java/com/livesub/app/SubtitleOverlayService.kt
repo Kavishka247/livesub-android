@@ -58,6 +58,7 @@ class SubtitleOverlayService : Service() {
     private var projectionCallback: MediaProjection.Callback? = null
     @Volatile private var playbackCaptureActive = false
     private var playbackRecord: AudioRecord? = null
+    private var playbackMicRecord: AudioRecord? = null
     private var playbackThread: Thread? = null
     private var playbackReadPipe: ParcelFileDescriptor? = null
     private var playbackOutput: OutputStream? = null
@@ -94,7 +95,8 @@ class SubtitleOverlayService : Service() {
     private fun promoteToForeground(playback: Boolean) {
         if (Build.VERSION.SDK_INT >= 29) {
             val type = if (playback)
-                android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION
+                android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION or
+                    android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
             else
                 android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
             startForeground(NOTIFICATION_ID, notification(), type)
@@ -338,27 +340,58 @@ class SubtitleOverlayService : Service() {
                 throw IllegalStateException("Android did not start playback audio capture")
             playbackCaptureActive = true
             playbackThread = Thread({
-                val buffer = ByteArray(4096)
+                val playbackBuffer = ByteArray(2048)
+                val micBuffer = ByteArray(2048)
+                val mixedBuffer = ByteArray(2048)
                 try {
                     while (playbackCaptureActive) {
-                        val count = record.read(buffer, 0, buffer.size)
-                        if (count > 0) {
-                            playbackOutput?.write(buffer, 0, count)
-                            playbackOutput?.flush()
-                        } else if (count < 0) {
-                            break
+                        val playbackCount = record.read(
+                            playbackBuffer, 0, playbackBuffer.size, AudioRecord.READ_NON_BLOCKING
+                        )
+                        val micCount = micRecord?.read(
+                            micBuffer, 0, micBuffer.size, AudioRecord.READ_NON_BLOCKING
+                        ) ?: 0
+
+                        when {
+                            playbackCount > 0 && micCount > 0 -> {
+                                val count = minOf(playbackCount, micCount) and -2
+                                var index = 0
+                                while (index < count) {
+                                    val playbackSample = ((playbackBuffer[index + 1].toInt() shl 8) or
+                                        (playbackBuffer[index].toInt() and 0xff)).toShort().toInt()
+                                    val micSample = ((micBuffer[index + 1].toInt() shl 8) or
+                                        (micBuffer[index].toInt() and 0xff)).toShort().toInt()
+                                    val mixed = ((playbackSample + micSample) / 2).coerceIn(-32768, 32767)
+                                    mixedBuffer[index] = mixed.toByte()
+                                    mixedBuffer[index + 1] = (mixed shr 8).toByte()
+                                    index += 2
+                                }
+                                playbackOutput?.write(mixedBuffer, 0, count)
+                            }
+                            playbackCount > 0 -> playbackOutput?.write(playbackBuffer, 0, playbackCount and -2)
+                            micCount > 0 -> playbackOutput?.write(micBuffer, 0, micCount and -2)
+                            playbackCount < 0 -> throw IllegalStateException("Playback audio read failed: $playbackCount")
+                            micCount < 0 -> showText("Microphone input stopped; continuing with video audio.")
+                            else -> Thread.sleep(5)
                         }
                     }
                 } catch (_: Exception) {
-                    if (playbackCaptureActive) showText("Audio stream stopped. Check the source app's capture permissions.")
+                    if (playbackCaptureActive) showText("Audio stream stopped. Check microphone and source-app capture permissions.")
                 } finally {
                     try { playbackOutput?.close() } catch (_: Exception) {}
                     playbackOutput = null
+                    try { record.stop() } catch (_: Exception) {}
                     try { record.release() } catch (_: Exception) {}
                     if (playbackRecord === record) playbackRecord = null
+                    try { micRecord?.stop() } catch (_: Exception) {}
+                    try { micRecord?.release() } catch (_: Exception) {}
+                    if (playbackMicRecord === micRecord) playbackMicRecord = null
                 }
-            }, "LiveSubPlaybackAudio").apply { start() }
-            showText("Waiting for audio from the video app…")
+            }, "LiveSubMixedAudio").apply { start() }
+            showText(if (micRecord != null)
+                "Capturing eligible video audio + microphone…"
+            else
+                "Capturing eligible video audio. Microphone unavailable on this device.")
         } catch (e: Exception) {
             showText("Could not start internal audio: ${e.message ?: "unsupported device"}")
             stopPlaybackCapture()
@@ -369,8 +402,11 @@ class SubtitleOverlayService : Service() {
     private fun stopPlaybackCapture(stopProjection: Boolean = true) {
         playbackCaptureActive = false
         try { playbackRecord?.stop() } catch (_: Exception) {}
+        try { playbackMicRecord?.stop() } catch (_: Exception) {}
         try { playbackOutput?.close() } catch (_: Exception) {}
         playbackOutput = null
+        try { playbackMicRecord?.release() } catch (_: Exception) {}
+        playbackMicRecord = null
         try { playbackReadPipe?.close() } catch (_: Exception) {}
         playbackReadPipe = null
         val projection = mediaProjection
