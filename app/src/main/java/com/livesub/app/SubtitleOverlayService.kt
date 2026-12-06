@@ -50,7 +50,7 @@ class SubtitleOverlayService : Service() {
     private var translator: Translator? = null
     private var translatorLanguagePair: String? = null
     @Volatile private var translationRequestId = 0L
-    private var sourceLocale = "en-US"
+    private var sourceLocale = "auto"
     private var targetLocale = "si-LK"
     private var active = false
 
@@ -190,7 +190,11 @@ class SubtitleOverlayService : Service() {
                 override fun onRmsChanged(rmsdB: Float) {}
                 override fun onBufferReceived(buffer: ByteArray?) {}
                 override fun onEndOfSpeech() {}
-                override fun onError(error: Int) { restart(sr) }
+                override fun onError(error: Int) {
+                    showText("Listening… speech service is reconnecting.")
+                    restart(sr)
+                }
+                override fun onLanguageDetection(results: Bundle?) { updateDetectedLanguage(results) }
                 override fun onResults(results: Bundle?) { handle(results); restart(sr) }
                 override fun onPartialResults(partialResults: Bundle?) { handle(partialResults) }
                 override fun onEvent(eventType: Int, params: Bundle?) {}
@@ -321,12 +325,7 @@ class SubtitleOverlayService : Service() {
                     "onReadyForSpeech" -> showText("Capturing video-app audio…")
                     "onSegmentResults", "onResults", "onPartialResults" ->
                         handle(args?.firstOrNull() as? Bundle)
-                    "onLanguageDetection" -> {
-                        (args?.firstOrNull() as? Bundle)?.getString(SpeechRecognizer.DETECTED_LANGUAGE)?.let { detected ->
-                            sourceLocale = detected
-                            showText("Detected: $detected")
-                        }
-                    }
+                    "onLanguageDetection" -> updateDetectedLanguage(args?.firstOrNull() as? Bundle)
                     "onError" -> {
                         showText("This phone's speech service may not support live audio input. Try microphone mode.")
                         stopPlaybackCapture()
@@ -437,18 +436,30 @@ class SubtitleOverlayService : Service() {
         if (stopProjection) try { projection?.stop() } catch (_: Exception) {}
     }
 
+    private fun updateDetectedLanguage(bundle: Bundle?) {
+        val detected = bundle?.getString(SpeechRecognizer.DETECTED_LANGUAGE)
+            ?.trim()
+            ?.takeIf { it.isNotBlank() && it != "und" && it != "auto" }
+        if (detected != null) sourceLocale = detected
+    }
+
     private fun handle(bundle: Bundle?) {
         val phrase = bundle?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()?.trim()
         if (phrase.isNullOrBlank()) return
-        val from = TranslateLanguage.fromLanguageTag(sourceLocale.substringBefore("-"))
+        updateDetectedLanguage(bundle)
+        val fromTag = sourceLocale.takeIf { it.isNotBlank() && it != "auto" }
+        val from = fromTag?.let { TranslateLanguage.fromLanguageTag(it.substringBefore("-")) }
         val to = TranslateLanguage.fromLanguageTag(targetLocale.substringBefore("-"))
-        if (from == null) { showText("Could not identify the spoken language."); return }
+        if (from == null) {
+            showText("Speech detected. Language detection is unavailable from this phone speech service. Update Google Speech Services and try again.")
+            return
+        }
         if (to == null) { showText("This output language needs the online translation service, which is not connected yet."); return }
         if (from == to) { showText(phrase); return }
         val requestId = ++translationRequestId
         showText("Translating…")
         try {
-            val pair = "${sourceLocale.substringBefore("-")}->${targetLocale.substringBefore("-")}"
+            val pair = "${fromTag!!.substringBefore("-")}->${targetLocale.substringBefore("-")}"
             if (translator == null || translatorLanguagePair != pair) {
                 translator?.close()
                 translator = Translation.getClient(
