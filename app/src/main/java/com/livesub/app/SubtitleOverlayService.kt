@@ -264,8 +264,6 @@ class SubtitleOverlayService : Service() {
                 override fun onResults(results: Bundle?) { handle(results) }
                 override fun onPartialResults(partialResults: Bundle?) { handle(partialResults) }
                 override fun onEvent(eventType: Int, params: Bundle?) {}
-                override fun onSegmentResults(segmentResults: Bundle?) { handle(segmentResults) }
-                override fun onEndOfSegmentedSession() {}
             })
 
             val speechIntent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
