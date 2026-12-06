@@ -77,7 +77,7 @@ class SubtitleOverlayService : Service() {
         when (intent?.action) {
             ACTION_START -> {
                 promoteToForeground(false)
-                sourceLocale = intent.getStringExtra(EXTRA_SOURCE) ?: "en-US"
+                sourceLocale = intent.getStringExtra(EXTRA_SOURCE) ?: "auto"
                 targetLocale = intent.getStringExtra(EXTRA_TARGET) ?: "si-LK"
                 stopPlaybackCapture()
                 beginRecognition()
@@ -194,7 +194,6 @@ class SubtitleOverlayService : Service() {
                     showText("Listening… speech service is reconnecting.")
                     restart(sr)
                 }
-                override fun onLanguageDetection(results: Bundle?) { updateDetectedLanguage(results) }
                 override fun onResults(results: Bundle?) { handle(results); restart(sr) }
                 override fun onPartialResults(partialResults: Bundle?) { handle(partialResults) }
                 override fun onEvent(eventType: Int, params: Bundle?) {}
