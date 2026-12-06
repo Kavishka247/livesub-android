@@ -29,6 +29,10 @@ import com.google.mlkit.nl.translate.Translator
 import com.google.mlkit.nl.translate.TranslatorOptions
 import com.google.mlkit.nl.translate.TranslateLanguage
 import java.io.OutputStream
+import java.net.HttpURLConnection
+import java.net.URL
+import java.net.URLEncoder
+import org.json.JSONObject
 import java.lang.reflect.Proxy
 
 class SubtitleOverlayService : Service() {
@@ -39,6 +43,7 @@ class SubtitleOverlayService : Service() {
         const val EXTRA_TARGET = "target_locale"
         const val EXTRA_PROJECTION_RESULT = "projection_result"
         const val EXTRA_PROJECTION_DATA = "projection_data"
+        const val EXTRA_ALLOW_ONLINE_TRANSLATION = "allow_online_translation"
         private const val CHANNEL = "livesub_live"
         private const val NOTIFICATION_ID = 41
         private const val SAMPLE_RATE = 16000
@@ -52,6 +57,8 @@ class SubtitleOverlayService : Service() {
     @Volatile private var translationRequestId = 0L
     private var sourceLocale = "auto"
     private var targetLocale = "si-LK"
+    private var allowOnlineTranslation = false
+    private var lastPhrase = ""
     private var active = false
 
     private var mediaProjection: MediaProjection? = null
@@ -79,6 +86,7 @@ class SubtitleOverlayService : Service() {
                 promoteToForeground(false)
                 sourceLocale = intent.getStringExtra(EXTRA_SOURCE) ?: "auto"
                 targetLocale = intent.getStringExtra(EXTRA_TARGET) ?: "si-LK"
+                allowOnlineTranslation = intent.getBooleanExtra(EXTRA_ALLOW_ONLINE_TRANSLATION, false)
                 stopPlaybackCapture()
                 beginRecognition()
             }
@@ -86,6 +94,7 @@ class SubtitleOverlayService : Service() {
                 promoteToForeground(true)
                 sourceLocale = intent.getStringExtra(EXTRA_SOURCE) ?: "en-US"
                 targetLocale = intent.getStringExtra(EXTRA_TARGET) ?: "si-LK"
+                allowOnlineTranslation = intent.getBooleanExtra(EXTRA_ALLOW_ONLINE_TRANSLATION, false)
                 beginPlaybackCapture(intent)
             }
         }
@@ -451,7 +460,8 @@ class SubtitleOverlayService : Service() {
 
     private fun handle(bundle: Bundle?) {
         val phrase = bundle?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()?.trim()
-        if (phrase.isNullOrBlank()) return
+        if (phrase.isNullOrBlank() || phrase == lastPhrase) return
+        lastPhrase = phrase
         updateDetectedLanguage(bundle)
         val fromTag = sourceLocale.takeIf { it.isNotBlank() && it != "auto" }
         val from = fromTag?.let { TranslateLanguage.fromLanguageTag(it.substringBefore("-")) }
@@ -460,7 +470,11 @@ class SubtitleOverlayService : Service() {
             showText("Speech detected. Language detection is unavailable from this phone speech service. Update Google Speech Services and try again.")
             return
         }
-        if (to == null) { showText("This output language needs the online translation service, which is not connected yet."); return }
+        if (to == null) {
+            if (allowOnlineTranslation) translateOnline(phrase, fromTag!!, targetLocale, ++translationRequestId)
+            else showText("This language needs online translation. Enable it in the app to continue.")
+            return
+        }
         if (from == to) { showText(phrase); return }
         val requestId = ++translationRequestId
         showText("Translating…")
@@ -482,14 +496,59 @@ class SubtitleOverlayService : Service() {
                 activeTranslator.translate(phrase).addOnSuccessListener { result ->
                     if (requestId == translationRequestId) showText(result)
                 }.addOnFailureListener {
-                    if (requestId == translationRequestId) showText("Translation failed. Please try again.")
+                    if (requestId == translationRequestId) {
+                        if (allowOnlineTranslation) translateOnline(phrase, fromTag!!, targetLocale, requestId)
+                        else showText("Local translation failed. Online translation is not enabled.")
+                    }
                 }
             }.addOnFailureListener {
-                if (requestId == translationRequestId) showText("Could not download the translation model.")
+                if (requestId == translationRequestId) {
+                    if (allowOnlineTranslation) translateOnline(phrase, fromTag!!, targetLocale, requestId)
+                    else showText("Could not download the translation model.")
+                }
             }
         } catch (_: Exception) {
             if (requestId == translationRequestId) showText("Translation is unavailable.")
         }
+    }
+
+    private fun translateOnline(phrase: String, sourceTag: String, targetTag: String, requestId: Long) {
+        val source = sourceTag.substringBefore("-").lowercase()
+        val target = targetTag.substringBefore("-").lowercase()
+        if (phrase.toByteArray(Charsets.UTF_8).size > 480) {
+            showText("Sentence is too long for the free online translation service.")
+            return
+        }
+        showText("Translating online…")
+        Thread({
+            var connection: HttpURLConnection? = null
+            try {
+                val q = URLEncoder.encode(phrase, "UTF-8")
+                val pair = URLEncoder.encode("$source|$target", "UTF-8")
+                connection = (URL("https://api.mymemory.translated.net/get?q=$q&langpair=$pair").openConnection() as HttpURLConnection).apply {
+                    requestMethod = "GET"
+                    connectTimeout = 8000
+                    readTimeout = 10000
+                }
+                val body = connection.inputStream.bufferedReader().use { it.readText() }
+                val json = JSONObject(body)
+                val translated = json.optJSONObject("responseData")?.optString("translatedText").orEmpty()
+                val statusCode = json.optInt("responseStatus", 0)
+                if (statusCode == 200 && translated.isNotBlank()) {
+                    showTextIfCurrent(requestId, translated)
+                } else {
+                    showTextIfCurrent(requestId, "Online translation unavailable or daily free limit reached.")
+                }
+            } catch (_: Exception) {
+                showTextIfCurrent(requestId, "Online translation connection failed. Check internet access.")
+            } finally {
+                connection?.disconnect()
+            }
+        }, "LiveSubOnlineTranslate").start()
+    }
+
+    private fun showTextIfCurrent(requestId: Long, value: String) {
+        if (requestId == translationRequestId) showText(value)
     }
 
     override fun onDestroy() {
