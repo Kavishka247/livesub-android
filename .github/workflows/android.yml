@@ -1,3 +1,4 @@
+# Build trigger for continuous audio capture improvements
 name: Build LiveSub Android APK
 
 on:
