@@ -24,6 +24,8 @@ import android.view.Gravity
 import android.view.MotionEvent
 import android.view.WindowManager
 import android.widget.TextView
+import com.google.mlkit.nl.languageid.LanguageIdentification
+import com.google.mlkit.nl.languageid.LanguageIdentifier
 import com.google.mlkit.nl.translate.Translation
 import com.google.mlkit.nl.translate.Translator
 import com.google.mlkit.nl.translate.TranslatorOptions
@@ -53,6 +55,7 @@ class SubtitleOverlayService : Service() {
     private var subtitle: TextView? = null
     private var recognizer: SpeechRecognizer? = null
     private var translator: Translator? = null
+    private var languageIdentifier: LanguageIdentifier? = null
     private var translatorLanguagePair: String? = null
     @Volatile private var translationRequestId = 0L
     private var sourceLocale = "auto"
@@ -464,14 +467,45 @@ class SubtitleOverlayService : Service() {
         lastPhrase = phrase
         updateDetectedLanguage(bundle)
         val fromTag = sourceLocale.takeIf { it.isNotBlank() && it != "auto" }
-        val from = fromTag?.let { TranslateLanguage.fromLanguageTag(it.substringBefore("-")) }
-        val to = TranslateLanguage.fromLanguageTag(targetLocale.substringBefore("-"))
-        if (from == null) {
-            showText("Speech detected. Language detection is unavailable from this phone speech service. Update Google Speech Services and try again.")
+        if (fromTag == null) {
+            identifyLanguageFromText(phrase)
             return
         }
-        if (to == null) {
-            if (allowOnlineTranslation) translateOnline(phrase, fromTag!!, targetLocale, ++translationRequestId)
+        translateRecognizedPhrase(phrase, fromTag)
+    }
+
+    // Fallback: identify the language from recognized words on-device.
+    // This does not depend on the speech provider's optional language-detection callback.
+    private fun identifyLanguageFromText(phrase: String) {
+        showText("Identifying spoken language…")
+        val requestId = ++translationRequestId
+        try {
+            if (languageIdentifier == null) languageIdentifier = LanguageIdentification.getClient()
+            languageIdentifier?.identifyLanguage(phrase)
+                ?.addOnSuccessListener { languageCode ->
+                    if (requestId != translationRequestId) return@addOnSuccessListener
+                    if (languageCode.isNullOrBlank() || languageCode == "und") {
+                        showText("Could not identify this sentence. Speak a little more clearly or try a longer sentence.")
+                    } else {
+                        sourceLocale = languageCode
+                        translateRecognizedPhrase(phrase, languageCode)
+                    }
+                }
+                ?.addOnFailureListener {
+                    if (requestId == translationRequestId)
+                        showText("On-device language identification failed. Please try again.")
+                }
+        } catch (_: Exception) {
+            if (requestId == translationRequestId)
+                showText("Language identification is unavailable. Please try again.")
+        }
+    }
+
+    private fun translateRecognizedPhrase(phrase: String, sourceTag: String) {
+        val from = TranslateLanguage.fromLanguageTag(sourceTag.substringBefore("-"))
+        val to = TranslateLanguage.fromLanguageTag(targetLocale.substringBefore("-"))
+        if (from == null || to == null) {
+            if (allowOnlineTranslation) translateOnline(phrase, sourceTag, targetLocale, ++translationRequestId)
             else showText("This language needs online translation. Enable it in the app to continue.")
             return
         }
@@ -479,7 +513,7 @@ class SubtitleOverlayService : Service() {
         val requestId = ++translationRequestId
         showText("Translating…")
         try {
-            val pair = "${fromTag!!.substringBefore("-")}->${targetLocale.substringBefore("-")}"
+            val pair = "${sourceTag.substringBefore("-")}->${targetLocale.substringBefore("-")}"
             if (translator == null || translatorLanguagePair != pair) {
                 translator?.close()
                 translator = Translation.getClient(
@@ -497,13 +531,13 @@ class SubtitleOverlayService : Service() {
                     if (requestId == translationRequestId) showText(result)
                 }.addOnFailureListener {
                     if (requestId == translationRequestId) {
-                        if (allowOnlineTranslation) translateOnline(phrase, fromTag!!, targetLocale, requestId)
+                        if (allowOnlineTranslation) translateOnline(phrase, sourceTag, targetLocale, requestId)
                         else showText("Local translation failed. Online translation is not enabled.")
                     }
                 }
             }.addOnFailureListener {
                 if (requestId == translationRequestId) {
-                    if (allowOnlineTranslation) translateOnline(phrase, fromTag!!, targetLocale, requestId)
+                    if (allowOnlineTranslation) translateOnline(phrase, sourceTag, targetLocale, requestId)
                     else showText("Could not download the translation model.")
                 }
             }
@@ -560,6 +594,8 @@ class SubtitleOverlayService : Service() {
         translationRequestId++
         translator?.close()
         translator = null
+        languageIdentifier?.close()
+        languageIdentifier = null
         translatorLanguagePair = null
         subtitle?.let { try { manager?.removeView(it) } catch (_: Exception) {} }
         subtitle = null
