@@ -90,6 +90,7 @@ class SubtitleOverlayService : Service() {
                 sourceLocale = intent.getStringExtra(EXTRA_SOURCE) ?: "auto"
                 targetLocale = intent.getStringExtra(EXTRA_TARGET) ?: "si-LK"
                 allowOnlineTranslation = intent.getBooleanExtra(EXTRA_ALLOW_ONLINE_TRANSLATION, false)
+                lastPhrase = ""
                 stopPlaybackCapture()
                 beginRecognition()
             }
@@ -98,6 +99,7 @@ class SubtitleOverlayService : Service() {
                 sourceLocale = intent.getStringExtra(EXTRA_SOURCE) ?: "en-US"
                 targetLocale = intent.getStringExtra(EXTRA_TARGET) ?: "si-LK"
                 allowOnlineTranslation = intent.getBooleanExtra(EXTRA_ALLOW_ONLINE_TRANSLATION, false)
+                lastPhrase = ""
                 beginPlaybackCapture(intent)
             }
         }
@@ -389,14 +391,29 @@ class SubtitleOverlayService : Service() {
 
                         when {
                             playbackCount > 0 && micCount > 0 -> {
-                                val count = minOf(playbackCount, micCount) and -2
+                                // Keep every sample when the two independent AudioRecord
+                                // streams return different byte counts. The previous mixer
+                                // wrote only min(playbackCount, micCount), silently dropping
+                                // the remainder of the longer read.
+                                val count = maxOf(playbackCount, micCount) and -2
                                 var index = 0
                                 while (index < count) {
-                                    val playbackSample = ((playbackBuffer[index + 1].toInt() shl 8) or
-                                        (playbackBuffer[index].toInt() and 0xff)).toShort().toInt()
-                                    val micSample = ((micBuffer[index + 1].toInt() shl 8) or
-                                        (micBuffer[index].toInt() and 0xff)).toShort().toInt()
-                                    val mixed = ((playbackSample + micSample) / 2).coerceIn(-32768, 32767)
+                                    val hasPlayback = index + 1 < playbackCount
+                                    val hasMic = index + 1 < micCount
+                                    val playbackSample = if (hasPlayback)
+                                        ((playbackBuffer[index + 1].toInt() shl 8) or
+                                            (playbackBuffer[index].toInt() and 0xff)).toShort().toInt()
+                                    else 0
+                                    val micSample = if (hasMic)
+                                        ((micBuffer[index + 1].toInt() shl 8) or
+                                            (micBuffer[index].toInt() and 0xff)).toShort().toInt()
+                                    else 0
+                                    val mixed = when {
+                                        hasPlayback && hasMic -> (playbackSample + micSample) / 2
+                                        hasPlayback -> playbackSample
+                                        hasMic -> micSample
+                                        else -> 0
+                                    }.coerceIn(-32768, 32767)
                                     mixedBuffer[index] = mixed.toByte()
                                     mixedBuffer[index + 1] = (mixed shr 8).toByte()
                                     index += 2
