@@ -62,6 +62,9 @@ class SubtitleOverlayService : Service() {
     private var targetLocale = "si-LK"
     private var allowOnlineTranslation = false
     private var lastPhrase = ""
+    private var pendingPhrase: String? = null
+    private var pendingPhraseRunnable: Runnable? = null
+    private val mainHandler = Handler(Looper.getMainLooper())
     private var active = false
 
     private var mediaProjection: MediaProjection? = null
@@ -206,8 +209,9 @@ class SubtitleOverlayService : Service() {
             ) { _, method, args ->
                 when (method.name) {
                     "onReadyForSpeech" -> showText("Listening through microphone…")
-                    "onResults", "onPartialResults", "onSegmentResults" -> {
-                        handle(args?.firstOrNull() as? Bundle)
+                    "onPartialResults" -> handle(args?.firstOrNull() as? Bundle, false)
+                    "onResults", "onSegmentResults" -> {
+                        handle(args?.firstOrNull() as? Bundle, true)
                         if (method.name == "onResults") restart(sr)
                     }
                     "onLanguageDetection" -> updateDetectedLanguage(args?.firstOrNull() as? Bundle)
@@ -235,7 +239,7 @@ class SubtitleOverlayService : Service() {
 
     private fun restart(sr: SpeechRecognizer) {
         if (!active) return
-        subtitle?.postDelayed({ if (active && recognizer === sr) try { sr.startListening(recognitionIntent()) } catch (_: Exception) {} }, 450)
+        subtitle?.postDelayed({ if (active && recognizer === sr) try { sr.startListening(recognitionIntent()) } catch (_: Exception) {} }, 180)
     }
 
     @Suppress("DEPRECATION")
@@ -311,29 +315,9 @@ class SubtitleOverlayService : Service() {
             playbackOutput = ParcelFileDescriptor.AutoCloseOutputStream(pipe[1])
             playbackRecord = record
 
-            // Also open the phone microphone so the stream can contain both sources.
-            // If simultaneous microphone recording is unavailable, keep playback capture running.
-            val micRecord = try {
-                AudioRecord.Builder()
-                    .setAudioSource(MediaRecorder.AudioSource.MIC)
-                    .setAudioFormat(format)
-                    .setBufferSizeInBytes(maxOf(minBuffer * 2, SAMPLE_RATE))
-                    .build()
-                    .also { mic ->
-                        if (mic.state != AudioRecord.STATE_INITIALIZED) {
-                            mic.release()
-                            throw IllegalStateException("Microphone recorder is unavailable")
-                        }
-                        mic.startRecording()
-                        if (mic.recordingState != AudioRecord.RECORDSTATE_RECORDING) {
-                            mic.release()
-                            throw IllegalStateException("Microphone recorder did not start")
-                        }
-                    }
-            } catch (_: Exception) {
-                null
-            }
-            playbackMicRecord = micRecord
+            // Keep internal playback audio isolated. Mixing two independent AudioRecord
+            // clocks can lose samples and distort timing; room audio belongs in mic mode.
+            playbackMicRecord = null
 
             val sr = SpeechRecognizer.createSpeechRecognizer(this)
             recognizer = sr
@@ -343,8 +327,9 @@ class SubtitleOverlayService : Service() {
             ) { _, method, args ->
                 when (method.name) {
                     "onReadyForSpeech" -> showText("Capturing video-app audio…")
-                    "onSegmentResults", "onResults", "onPartialResults" ->
-                        handle(args?.firstOrNull() as? Bundle)
+                    "onPartialResults" -> handle(args?.firstOrNull() as? Bundle, false)
+                    "onSegmentResults", "onResults" ->
+                        handle(args?.firstOrNull() as? Bundle, true)
                     "onLanguageDetection" -> updateDetectedLanguage(args?.firstOrNull() as? Bundle)
                     "onError" -> {
                         showText("This phone's speech service may not support live audio input. Try microphone mode.")
@@ -377,73 +362,30 @@ class SubtitleOverlayService : Service() {
                 throw IllegalStateException("Android did not start playback audio capture")
             playbackCaptureActive = true
             playbackThread = Thread({
-                val playbackBuffer = ByteArray(2048)
-                val micBuffer = ByteArray(2048)
-                val mixedBuffer = ByteArray(2048)
+                val playbackBuffer = ByteArray(4096)
                 try {
                     while (playbackCaptureActive) {
-                        val playbackCount = record.read(
-                            playbackBuffer, 0, playbackBuffer.size, AudioRecord.READ_NON_BLOCKING
+                        val count = record.read(
+                            playbackBuffer, 0, playbackBuffer.size, AudioRecord.READ_BLOCKING
                         )
-                        val micCount = micRecord?.read(
-                            micBuffer, 0, micBuffer.size, AudioRecord.READ_NON_BLOCKING
-                        ) ?: 0
-
-                        when {
-                            playbackCount > 0 && micCount > 0 -> {
-                                // Keep every sample when the two independent AudioRecord
-                                // streams return different byte counts. The previous mixer
-                                // wrote only min(playbackCount, micCount), silently dropping
-                                // the remainder of the longer read.
-                                val count = maxOf(playbackCount, micCount) and -2
-                                var index = 0
-                                while (index < count) {
-                                    val hasPlayback = index + 1 < playbackCount
-                                    val hasMic = index + 1 < micCount
-                                    val playbackSample = if (hasPlayback)
-                                        ((playbackBuffer[index + 1].toInt() shl 8) or
-                                            (playbackBuffer[index].toInt() and 0xff)).toShort().toInt()
-                                    else 0
-                                    val micSample = if (hasMic)
-                                        ((micBuffer[index + 1].toInt() shl 8) or
-                                            (micBuffer[index].toInt() and 0xff)).toShort().toInt()
-                                    else 0
-                                    val mixed = when {
-                                        hasPlayback && hasMic -> (playbackSample + micSample) / 2
-                                        hasPlayback -> playbackSample
-                                        hasMic -> micSample
-                                        else -> 0
-                                    }.coerceIn(-32768, 32767)
-                                    mixedBuffer[index] = mixed.toByte()
-                                    mixedBuffer[index + 1] = (mixed shr 8).toByte()
-                                    index += 2
-                                }
-                                playbackOutput?.write(mixedBuffer, 0, count)
-                            }
-                            playbackCount > 0 -> playbackOutput?.write(playbackBuffer, 0, playbackCount and -2)
-                            micCount > 0 -> playbackOutput?.write(micBuffer, 0, micCount and -2)
-                            playbackCount < 0 -> throw IllegalStateException("Playback audio read failed: $playbackCount")
-                            micCount < 0 -> showText("Microphone input stopped; continuing with video audio.")
-                            else -> Thread.sleep(5)
+                        if (count > 0) {
+                            val evenCount = count and -2
+                            if (evenCount > 0) playbackOutput?.write(playbackBuffer, 0, evenCount)
+                        } else if (count < 0) {
+                            throw IllegalStateException("Playback audio read failed: $count")
                         }
                     }
                 } catch (_: Exception) {
-                    if (playbackCaptureActive) showText("Audio stream stopped. Check microphone and source-app capture permissions.")
+                    if (playbackCaptureActive) showText("Audio stream stopped. Check whether the source app allows audio capture.")
                 } finally {
                     try { playbackOutput?.close() } catch (_: Exception) {}
                     playbackOutput = null
                     try { record.stop() } catch (_: Exception) {}
                     try { record.release() } catch (_: Exception) {}
                     if (playbackRecord === record) playbackRecord = null
-                    try { micRecord?.stop() } catch (_: Exception) {}
-                    try { micRecord?.release() } catch (_: Exception) {}
-                    if (playbackMicRecord === micRecord) playbackMicRecord = null
                 }
-            }, "LiveSubMixedAudio").apply { start() }
-            showText(if (micRecord != null)
-                "Capturing eligible video audio + microphone…"
-            else
-                "Capturing eligible video audio. Microphone unavailable on this device.")
+            }, "LiveSubPlaybackAudio").apply { start() }
+            showText("Capturing eligible video-app audio. Use microphone mode for room audio.")
         } catch (e: Exception) {
             showText("Could not start internal audio: ${e.message ?: "unsupported device"}")
             stopPlaybackCapture()
@@ -478,9 +420,31 @@ class SubtitleOverlayService : Service() {
         if (detected != null) sourceLocale = detected
     }
 
-    private fun handle(bundle: Bundle?) {
-        val phrase = bundle?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()?.trim()
+    private fun handle(bundle: Bundle?, isFinal: Boolean = true) {
+        val phrase = bundle?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
+            ?.firstOrNull()?.trim()
         if (phrase.isNullOrBlank() || phrase == lastPhrase) return
+        if (!isFinal) {
+            pendingPhrase = phrase
+            pendingPhraseRunnable?.let { mainHandler.removeCallbacks(it) }
+            val task = Runnable {
+                val stable = pendingPhrase
+                pendingPhrase = null
+                pendingPhraseRunnable = null
+                if (!stable.isNullOrBlank() && stable != lastPhrase) processPhrase(stable, bundle)
+            }
+            pendingPhraseRunnable = task
+            mainHandler.postDelayed(task, 550)
+            return
+        }
+        pendingPhraseRunnable?.let { mainHandler.removeCallbacks(it) }
+        pendingPhraseRunnable = null
+        pendingPhrase = null
+        processPhrase(phrase, bundle)
+    }
+
+    private fun processPhrase(phrase: String, bundle: Bundle?) {
+        if (phrase.isBlank() || phrase == lastPhrase) return
         lastPhrase = phrase
         updateDetectedLanguage(bundle)
         val fromTag = sourceLocale.takeIf { it.isNotBlank() && it != "auto" }
@@ -604,6 +568,9 @@ class SubtitleOverlayService : Service() {
 
     override fun onDestroy() {
         active = false
+        pendingPhraseRunnable?.let { mainHandler.removeCallbacks(it) }
+        pendingPhraseRunnable = null
+        pendingPhrase = null
         stopPlaybackCapture()
         recognizer?.cancel()
         recognizer?.destroy()
