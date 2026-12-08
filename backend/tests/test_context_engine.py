@@ -30,6 +30,16 @@ class ContextEngineTests(unittest.TestCase):
         self.assertGreater(len(chunks), 1)
         self.assertTrue(all(len(chunk) <= 60 for chunk in chunks))
 
+
+    def test_clean_text_collapses_whitespace(self):
+        from backend.context_engine import clean_text
+        self.assertEqual(clean_text("  Hello\\n   there  "), "Hello there")
+
+    def test_split_preserves_all_text(self):
+        source = "One sentence. Another sentence that is much longer than the limit."
+        chunks = split_subtitle_text(source, 40)
+        self.assertEqual(" ".join(chunks), source)
+
     def test_subtitle_wraps_to_two_lines(self):
         result = format_subtitle("This is a readable subtitle that should wrap into two lines")
         self.assertEqual(len(result.splitlines()), 2)
