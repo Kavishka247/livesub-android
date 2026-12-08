@@ -20,7 +20,8 @@ object SelfHostedTranslationClient {
             var connection: HttpURLConnection? = null
             try {
                 val base = endpoint.trim().trimEnd('/')
-                require(base.startsWith("https://")) { "Translation endpoint must use HTTPS" }
+                val localLoopback = base.startsWith("http://127.0.0.1:") || base.startsWith("http://localhost:")
+                require(base.startsWith("https://") || localLoopback) { "Remote translation endpoints must use HTTPS" }
                 val body = JSONObject().apply {
                     put("text", text)
                     put("target_language", targetLanguage.substringBefore("-"))
@@ -30,8 +31,8 @@ object SelfHostedTranslationClient {
                 }.toString()
                 connection = (URL("$base/translate").openConnection() as HttpURLConnection).apply {
                     requestMethod = "POST"
-                    connectTimeout = 7000
-                    readTimeout = 20000
+                    connectTimeout = 3500
+                    readTimeout = 12000
                     doOutput = true
                     setRequestProperty("Content-Type", "application/json; charset=utf-8")
                 }
