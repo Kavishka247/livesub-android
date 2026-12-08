@@ -44,7 +44,7 @@ class SubtitleContextMemory(
             var line = ""
             for (word in words) {
                 val candidate = if (line.isEmpty()) word else "$line $word"
-                if (line.isNotEmpty() && candidate.length > maxLineChars && lines.size < 1) {
+                if (line.isNotEmpty() && candidate.length > maxLineChars) {
                     lines.add(line)
                     line = word
                 } else {
@@ -52,7 +52,7 @@ class SubtitleContextMemory(
                 }
             }
             if (line.isNotEmpty()) lines.add(line)
-            return lines.joinToString("\n")
+            return lines.take(3).joinToString("\\n")
         }
     }
 }
