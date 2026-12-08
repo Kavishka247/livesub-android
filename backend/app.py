@@ -1,10 +1,12 @@
-"""Self-hosted multilingual translation API for LiveSub.
+"""Self-hosted LiveSub translation API using an existing multilingual MT model.
 
-This is an inference wrapper around an existing open model, not a newly trained
-foundation model. Context prompting is experimental and must be quality-tested
-for each language pair before production use.
+This is a baseline translation service, not a newly trained or film-grade model.
+MADLAD is given only the current subtitle cue: adding free-form dialogue prompts
+to this translation-only model can contaminate its output. Context-aware dialogue
+translation requires a separately evaluated instruction model or fine-tuning.
 """
 import os
+import re
 import threading
 from contextlib import asynccontextmanager
 from typing import Dict, List, Optional
@@ -14,14 +16,14 @@ from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel, Field
 from transformers import AutoModelForSeq2SeqLM, AutoTokenizer
 
-from context_engine import build_context_hint
-
 MODEL_ID = os.getenv("LIVESUB_MODEL_ID", "google/madlad400-3b-mt")
 MAX_INPUT_CHARS = int(os.getenv("LIVESUB_MAX_INPUT_CHARS", "1200"))
 MAX_NEW_TOKENS = int(os.getenv("LIVESUB_MAX_NEW_TOKENS", "256"))
+MAX_SOURCE_TOKENS = int(os.getenv("LIVESUB_MAX_SOURCE_TOKENS", "384"))
 
 tokenizer = None
 model = None
+device = "cuda" if torch.cuda.is_available() else "cpu"
 model_lock = threading.Lock()
 
 
@@ -42,16 +44,15 @@ class TranslateResponse(BaseModel):
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    global tokenizer, model
+    global tokenizer, model, device
+    device = "cuda" if torch.cuda.is_available() else "cpu"
     try:
         tokenizer = AutoTokenizer.from_pretrained(MODEL_ID)
         model = AutoModelForSeq2SeqLM.from_pretrained(
             MODEL_ID,
-            torch_dtype=torch.float16 if torch.cuda.is_available() else torch.float32,
+            torch_dtype=torch.float16 if device == "cuda" else torch.float32,
             low_cpu_mem_usage=True,
-        )
-        if torch.cuda.is_available():
-            model = model.to("cuda")
+        ).to(device)
         model.eval()
     except Exception as exc:
         raise RuntimeError(
@@ -63,15 +64,18 @@ async def lifespan(app: FastAPI):
     tokenizer = None
 
 
-app = FastAPI(title="LiveSub Self-Hosted Translation API", version="0.2.0", lifespan=lifespan)
+app = FastAPI(title="LiveSub Self-Hosted Translation API", version="0.3.0", lifespan=lifespan)
 
 
 @app.get("/health")
 def health():
+    ready = model is not None and tokenizer is not None
     return {
-        "status": "ok" if model is not None else "loading",
+        "status": "ok" if ready else "loading",
         "model": MODEL_ID,
-        "device": "cuda" if torch.cuda.is_available() else "cpu",
+        "device": device,
+        "ready": ready,
+        "translation_mode": "multilingual_mt_baseline",
     }
 
 
@@ -80,26 +84,28 @@ def translate(request: TranslateRequest):
     if model is None or tokenizer is None:
         raise HTTPException(status_code=503, detail="Translation model is not ready")
 
-    # MADLAD-400 uses target-language tags such as <2en>, <2fr>, <2de>.
-    target = request.target_language.strip().lower().replace("_", "-")
-    if "-" in target:
-        target = target.split("-", 1)[0]
+    target = request.target_language.strip().lower().replace("_", "-").split("-", 1)[0]
+    if not re.fullmatch(r"[a-z]{2,3}", target):
+        raise HTTPException(status_code=422, detail="target_language must be a valid short language code")
 
-    context_hint = build_context_hint(request.recent_context, request.glossary)
-    cue = request.text.strip()
-    # Keep context separate from the cue so the response is still intended to
-    # represent only the current subtitle. This prompting strategy is experimental.
-    prompt_body = (
-        f"{context_hint}\nCurrent subtitle to translate: {cue}"
-        if context_hint else cue
-    )
-    prompt = f"<2{target}> {prompt_body}"
+    cue = " ".join(request.text.split())
+    if not cue:
+        raise HTTPException(status_code=422, detail="text must contain non-whitespace characters")
 
+    # MADLAD-400 is a translation model. Its expected input is the target tag
+    # followed by the source cue. Do not prepend conversational context: that
+    # prompt format is not part of its training interface and can be translated
+    # into the subtitle or otherwise degrade output.
+    prompt = f"<2{target}> {cue}"
     try:
         with model_lock, torch.inference_mode():
-            inputs = tokenizer(prompt, return_tensors="pt", truncation=True, max_length=512)
-            if torch.cuda.is_available():
-                inputs = {key: value.to("cuda") for key, value in inputs.items()}
+            inputs = tokenizer(
+                prompt,
+                return_tensors="pt",
+                truncation=True,
+                max_length=MAX_SOURCE_TOKENS,
+            )
+            inputs = {key: value.to(device) for key, value in inputs.items()}
             output = model.generate(
                 **inputs,
                 max_new_tokens=MAX_NEW_TOKENS,
@@ -113,7 +119,11 @@ def translate(request: TranslateRequest):
             translated_text=translated,
             model=MODEL_ID,
             target_language=target,
-            context_used=bool(context_hint),
+            # Context/glossary are accepted for forward compatibility but are
+            # deliberately not claimed as used by this translation-only model.
+            context_used=False,
         )
+    except HTTPException:
+        raise
     except Exception as exc:
         raise HTTPException(status_code=500, detail=f"Translation failed: {type(exc).__name__}") from exc
