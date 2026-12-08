@@ -61,6 +61,8 @@ class SubtitleOverlayService : Service() {
     private var sourceLocale = "auto"
     private var targetLocale = "si-LK"
     private var allowOnlineTranslation = false
+    private var autoDetectSource = true
+    private val contextMemory = SubtitleContextMemory()
     private var lastPhrase = ""
     private var pendingPhrase: String? = null
     private var pendingPhraseRunnable: Runnable? = null
@@ -91,6 +93,8 @@ class SubtitleOverlayService : Service() {
             ACTION_START -> {
                 promoteToForeground(false)
                 sourceLocale = intent.getStringExtra(EXTRA_SOURCE) ?: "auto"
+                autoDetectSource = sourceLocale == "auto"
+                contextMemory.clear()
                 targetLocale = intent.getStringExtra(EXTRA_TARGET) ?: "si-LK"
                 allowOnlineTranslation = intent.getBooleanExtra(EXTRA_ALLOW_ONLINE_TRANSLATION, false)
                 lastPhrase = ""
@@ -99,7 +103,9 @@ class SubtitleOverlayService : Service() {
             }
             ACTION_START_PLAYBACK -> {
                 promoteToForeground(true)
-                sourceLocale = intent.getStringExtra(EXTRA_SOURCE) ?: "en-US"
+                sourceLocale = intent.getStringExtra(EXTRA_SOURCE) ?: "auto"
+                autoDetectSource = sourceLocale == "auto"
+                contextMemory.clear()
                 targetLocale = intent.getStringExtra(EXTRA_TARGET) ?: "si-LK"
                 allowOnlineTranslation = intent.getBooleanExtra(EXTRA_ALLOW_ONLINE_TRANSLATION, false)
                 lastPhrase = ""
@@ -447,12 +453,11 @@ class SubtitleOverlayService : Service() {
         if (phrase.isBlank() || phrase == lastPhrase) return
         lastPhrase = phrase
         updateDetectedLanguage(bundle)
-        val fromTag = sourceLocale.takeIf { it.isNotBlank() && it != "auto" }
-        if (fromTag == null) {
+        if (autoDetectSource) {
             identifyLanguageFromText(phrase)
             return
         }
-        translateRecognizedPhrase(phrase, fromTag)
+        translateRecognizedPhrase(phrase, sourceLocale)
     }
 
     // Fallback: identify the language from recognized words on-device.
@@ -500,7 +505,6 @@ class SubtitleOverlayService : Service() {
                         contextMemory.remember(phrase, translated)
                         showText(SubtitleContextMemory.formatForOverlay(translated))
                     }.onFailure {
-                        // The private model server is optional. Keep the on-device path usable.
                         translateWithOnDeviceModel(phrase, sourceTag, requestId)
                     }
                 }
@@ -584,7 +588,8 @@ class SubtitleOverlayService : Service() {
                 val translated = json.optJSONObject("responseData")?.optString("translatedText").orEmpty()
                 val statusCode = json.optInt("responseStatus", 0)
                 if (statusCode == 200 && translated.isNotBlank()) {
-                    contextMemory.remember(phrase, translated)\n                    showTextIfCurrent(requestId, translated)
+                    contextMemory.remember(phrase, translated)\n                    contextMemory.remember(phrase, translated)
+                    showTextIfCurrent(requestId, translated)
                 } else {
                     showTextIfCurrent(requestId, "Online translation unavailable or daily free limit reached.")
                 }
@@ -602,6 +607,7 @@ class SubtitleOverlayService : Service() {
 
     override fun onDestroy() {
         active = false
+        contextMemory.clear()
         pendingPhraseRunnable?.let { mainHandler.removeCallbacks(it) }
         pendingPhraseRunnable = null
         pendingPhrase = null
