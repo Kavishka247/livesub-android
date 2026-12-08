@@ -52,7 +52,7 @@ class SubtitleContextMemory(
                 }
             }
             if (line.isNotEmpty()) lines.add(line)
-            return lines.joinToString("\\n")
+            return lines.joinToString("\n")
         }
     }
 }
