@@ -28,6 +28,8 @@ memory requirements. The model download may be several gigabytes.
 
 `POST /translate`
 
+Basic request:
+
 ```json
 {
   "text": "Good morning. How are you?",
@@ -36,14 +38,43 @@ memory requirements. The model download may be several gigabytes.
 }
 ```
 
+Context-aware request (experimental):
+
+```json
+{
+  "text": "I told you not to do that.",
+  "target_language": "si",
+  "source_language": "en",
+  "recent_context": ["The detective warned him twice."],
+  "glossary": {"Detective Morgan": "විමර්ශක මෝගන්"}
+}
+```
+
+The API keeps the current subtitle cue separate from a short dialogue hint and
+preferred term list. This is an experimental prompt strategy, not proof of
+film-grade translation quality. The model may still include context in its output
+or ignore some hints; each language pair needs human evaluation.
+
 The target must be a language code supported by the selected model. The source
-field is accepted for API compatibility but the baseline model detects/handles
-source text implicitly; validate each language pair before shipping.
+field is accepted for API compatibility but the baseline model handles source
+language implicitly; validate each language pair before shipping.
+
+## Local helper tests
+
+From the `backend` directory, run:
+
+```bash
+python -m unittest discover -s tests -v
+```
+
+These tests cover deterministic context handling, glossary cleanup, splitting and
+subtitle line wrapping. They do not test model translation quality or server load.
 
 ## Important production work still required
 
 - Add request authentication, quotas, abuse prevention and TLS before public launch.
 - Add a bounded job queue, batching, GPU worker pools, autoscaling and monitoring.
+- Connect the Android app to a secured, deployed endpoint; do not embed secrets in the APK.
 - Add robust speech-to-text timestamps, context-aware clause segmentation, glossary
   memory and subtitle formatting in the Android client/service.
 - Benchmark language-pair quality with fluent reviewers.
