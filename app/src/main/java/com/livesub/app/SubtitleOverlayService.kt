@@ -37,6 +37,7 @@ import java.net.URLEncoder
 import org.json.JSONObject
 import java.lang.reflect.Proxy
 
+// Live capture pipeline: partial speech updates are debounced before translation.
 class SubtitleOverlayService : Service() {
     companion object {
         const val ACTION_START = "com.livesub.START"
