@@ -7,12 +7,18 @@ android {
     namespace = "com.livesub.app"
     compileSdk = 35
 
-    buildFeatures { buildConfig = true }\n\n    defaultConfig {\n        val apiUrl = providers.gradleProperty("LIVESUB_API_URL").orElse("").get()\n        buildConfigField("String", "LIVESUB_API_URL", "\\"$apiUrl\\"")
+    buildFeatures {
+        buildConfig = true
+    }
+
+    defaultConfig {
+        val apiUrl = providers.gradleProperty("LIVESUB_API_URL").orElse("").get()
+        buildConfigField("String", "LIVESUB_API_URL", "\"$apiUrl\"")
         applicationId = "com.livesub.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 2
-        versionName = "1.1"
+        versionCode = 3
+        versionName = "1.2"
     }
 
     compileOptions {
