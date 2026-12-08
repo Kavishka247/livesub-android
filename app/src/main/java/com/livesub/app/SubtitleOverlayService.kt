@@ -429,19 +429,9 @@ class SubtitleOverlayService : Service() {
         val phrase = bundle?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
             ?.firstOrNull()?.trim()
         if (phrase.isNullOrBlank() || phrase == lastPhrase) return
-        if (!isFinal) {
-            pendingPhrase = phrase
-            pendingPhraseRunnable?.let { mainHandler.removeCallbacks(it) }
-            val task = Runnable {
-                val stable = pendingPhrase
-                pendingPhrase = null
-                pendingPhraseRunnable = null
-                if (!stable.isNullOrBlank() && stable != lastPhrase) processPhrase(stable, bundle)
-            }
-            pendingPhraseRunnable = task
-            mainHandler.postDelayed(task, 450)
-            return
-        }
+        // Partial speech hypotheses are unstable and caused one-word subtitle flashes.
+        // Wait for a final/segmented recognition result before translating.
+        if (!isFinal) return
         processPhrase(phrase, bundle)
     }
 
