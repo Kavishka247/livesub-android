@@ -33,6 +33,8 @@ class MainActivity : Activity() {
     private lateinit var target: Spinner
     private lateinit var status: TextView
     private var onlineTranslationAllowed = false
+    private val settings by lazy { getSharedPreferences("livesub_settings", MODE_PRIVATE) }
+    private var serverStatus: TextView? = null
     private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -60,7 +62,13 @@ class MainActivity : Activity() {
         root.addView(target)
         val adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, langs.map { it.first })
         target.adapter = adapter
-        target.setSelection(0)
+        target.setSelection(langs.indexOfFirst { it.second == settings.getString("target_locale", "si-LK") }.coerceAtLeast(0))
+        target.onItemSelectedListener = object : android.widget.AdapterView.OnItemSelectedListener {
+            override fun onNothingSelected(parent: android.widget.AdapterView<*>?) = Unit
+            override fun onItemSelected(parent: android.widget.AdapterView<*>?, view: android.view.View?, position: Int, id: Long) {
+                settings.edit().putString("target_locale", langs[position].second).apply()
+            }
+        }
 
         val allow = Button(this).apply {
             text = "Allow floating window"
@@ -70,6 +78,11 @@ class MainActivity : Activity() {
                 else status.text = "Floating window permission is ready."
             }
         }
+        val server = Button(this).apply {
+            text = "Configure LiveSub AI server"
+            setOnClickListener { configureServer() }
+        }
+        serverStatus = text("AI server: " + if (settings.getString("translation_endpoint", "").isNullOrBlank()) "Not connected" else "Address saved", 13f, 0xFFFFD18A.toInt())
         val startMic = Button(this).apply {
             text = "Start using microphone"
             setOnClickListener { startMicrophoneMode() }
@@ -86,7 +99,7 @@ class MainActivity : Activity() {
             }
         }
         status = text("Status: Ready", 14f, 0xFF8FE3B0.toInt())
-        listOf(allow, startMic, startPlayback, stop, status).forEach {
+        listOf(allow, server, serverStatus!!, startMic, startPlayback, stop, status).forEach {
             root.addView(it, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin=dp(8) })
         }
         root.addView(text("Video-app audio mode needs Android 13 or newer and your approval of the screen/audio capture prompt. Some apps block capture, so it may not work with every video.", 13f, 0xFFD5DEEA.toInt()))
@@ -115,10 +128,37 @@ class MainActivity : Activity() {
         putExtra(SubtitleOverlayService.EXTRA_ALLOW_ONLINE_TRANSLATION, onlineTranslationAllowed)
     }
 
+    private fun configureServer() {
+        val field = EditText(this).apply {
+            setSingleLine(true)
+            hint = "https://your-private-server.example"
+            inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_URI
+            setText(settings.getString("translation_endpoint", ""))
+        }
+        AlertDialog.Builder(this)
+            .setTitle("LiveSub AI server address")
+            .setMessage("Enter your own secured HTTPS server address. For a server running on this same phone, use http://127.0.0.1:PORT. Do not enter passwords or API keys here.")
+            .setView(field)
+            .setPositiveButton("Save") { _, _ ->
+                val value = field.text.toString().trim().trimEnd('/')
+                val local = value.startsWith("http://127.0.0.1:") || value.startsWith("http://localhost:")
+                val secure = value.startsWith("https://")
+                if (value.isEmpty() || local || secure) {
+                    settings.edit().putString("translation_endpoint", value).apply()
+                    serverStatus?.text = "AI server: " + if (value.isEmpty()) "Not connected" else "Address saved"
+                    status.text = "AI server address saved. The server must be running and reachable."
+                } else {
+                    status.text = "Use HTTPS for remote servers, or localhost for a same-phone server."
+                }
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
     private fun confirmOnlineTranslation(onContinue: () -> Unit) {
         AlertDialog.Builder(this)
             .setTitle("Allow online translation?")
-            .setMessage("To translate languages not supported by the offline model (including Sinhala), LiveSub can send recognized speech text to MyMemory Translation over the internet. The free anonymous service has a daily character limit and translation quality or availability is not guaranteed. Continue with online translation?")
+            .setMessage("If no LiveSub AI server is configured, LiveSub may use the basic free MyMemory translation service for unsupported offline language pairs. It has daily limits and is not film-quality. Recognized speech text is sent online. Continue?")
             .setPositiveButton("Allow") { _, _ -> onlineTranslationAllowed = true; onContinue() }
             .setNegativeButton("Offline only") { _, _ -> onlineTranslationAllowed = false; onContinue() }
             .show()
