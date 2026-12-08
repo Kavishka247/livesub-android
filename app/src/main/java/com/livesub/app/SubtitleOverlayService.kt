@@ -588,7 +588,7 @@ class SubtitleOverlayService : Service() {
                 val translated = json.optJSONObject("responseData")?.optString("translatedText").orEmpty()
                 val statusCode = json.optInt("responseStatus", 0)
                 if (statusCode == 200 && translated.isNotBlank()) {
-                    contextMemory.remember(phrase, translated)\n                    contextMemory.remember(phrase, translated)
+                    contextMemory.remember(phrase, translated)
                     showTextIfCurrent(requestId, translated)
                 } else {
                     showTextIfCurrent(requestId, "Online translation unavailable or daily free limit reached.")
