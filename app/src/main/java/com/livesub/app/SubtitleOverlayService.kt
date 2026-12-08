@@ -425,14 +425,40 @@ class SubtitleOverlayService : Service() {
         if (detected != null) sourceLocale = detected
     }
 
+    private var pendingPartialText: String = ""
+    private var pendingPartialBundle: Bundle? = null
+    private val partialCommit = Runnable {
+        val candidate = pendingPartialText
+        val metadata = pendingPartialBundle
+        if (candidate.isNotBlank() && candidate != lastPhrase &&
+            candidate.split(Regex("\\s+")).size >= 3 && candidate.length >= 14) {
+            processPhrase(candidate, metadata)
+        }
+        pendingPartialText = ""
+        pendingPartialBundle = null
+    }
+
     private fun handle(bundle: Bundle?, isFinal: Boolean = true) {
         val phrase = bundle?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
             ?.firstOrNull()?.trim()
         if (phrase.isNullOrBlank() || phrase == lastPhrase) return
-        // Partial speech hypotheses are unstable and caused one-word subtitle flashes.
-        // Wait for a final/segmented recognition result before translating.
-        if (!isFinal) return
-        processPhrase(phrase, bundle)
+
+        if (isFinal) {
+            mainHandler.removeCallbacks(partialCommit)
+            pendingPartialText = ""
+            pendingPartialBundle = null
+            processPhrase(phrase, bundle)
+            return
+        }
+
+        // Translate a stable, meaningful partial hypothesis instead of waiting
+        // for the recognizer's often much later final callback. The short debounce
+        // avoids flashing unstable one-word hypotheses.
+        if (phrase.split(Regex("\\s+")).size < 3 || phrase.length < 14) return
+        pendingPartialText = phrase
+        pendingPartialBundle = Bundle(bundle)
+        mainHandler.removeCallbacks(partialCommit)
+        mainHandler.postDelayed(partialCommit, 900L)
     }
 
     private fun processPhrase(phrase: String, bundle: Bundle?) {
@@ -593,6 +619,9 @@ class SubtitleOverlayService : Service() {
 
     override fun onDestroy() {
         active = false
+        mainHandler.removeCallbacks(partialCommit)
+        pendingPartialText = ""
+        pendingPartialBundle = null
         contextMemory.clear()
         stopPlaybackCapture()
         recognizer?.cancel()
