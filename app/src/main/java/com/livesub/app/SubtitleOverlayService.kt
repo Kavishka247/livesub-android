@@ -191,7 +191,7 @@ class SubtitleOverlayService : Service() {
         try { manager?.addView(subtitle, params) } catch (_: Exception) {}
     }
 
-    private fun showText(value: String) { subtitle?.post { subtitle?.text = value } }
+    private fun showText(value: String) { subtitle?.post { subtitle?.text = SubtitleContextMemory.formatForOverlay(value) } }
 
     private fun beginRecognition() {
         if (!SpeechRecognizer.isRecognitionAvailable(this)) {
@@ -483,15 +483,46 @@ class SubtitleOverlayService : Service() {
     }
 
     private fun translateRecognizedPhrase(phrase: String, sourceTag: String) {
+        val requestId = ++translationRequestId
+        val endpoint = BuildConfig.LIVESUB_API_URL.trim()
+        if (endpoint.isNotEmpty()) {
+            showText("Translating with LiveSub AI…")
+            SelfHostedTranslationClient.translate(
+                endpoint,
+                phrase,
+                targetLocale,
+                sourceTag,
+                contextMemory.recentSourceDialogue()
+            ) { result ->
+                mainHandler.post {
+                    if (requestId != translationRequestId) return@post
+                    result.onSuccess { translated ->
+                        contextMemory.remember(phrase, translated)
+                        showText(SubtitleContextMemory.formatForOverlay(translated))
+                    }.onFailure {
+                        // The private model server is optional. Keep the on-device path usable.
+                        translateWithOnDeviceModel(phrase, sourceTag, requestId)
+                    }
+                }
+            }
+            return
+        }
+        translateWithOnDeviceModel(phrase, sourceTag, requestId)
+    }
+
+    private fun translateWithOnDeviceModel(phrase: String, sourceTag: String, requestId: Long) {
         val from = TranslateLanguage.fromLanguageTag(sourceTag.substringBefore("-"))
         val to = TranslateLanguage.fromLanguageTag(targetLocale.substringBefore("-"))
         if (from == null || to == null) {
-            if (allowOnlineTranslation) translateOnline(phrase, sourceTag, targetLocale, ++translationRequestId)
-            else showText("This language needs online translation. Enable it in the app to continue.")
+            if (allowOnlineTranslation) translateOnline(phrase, sourceTag, targetLocale, requestId)
+            else showText("This language needs an available translation model or a configured LiveSub server.")
             return
         }
-        if (from == to) { showText(phrase); return }
-        val requestId = ++translationRequestId
+        if (from == to) {
+            contextMemory.remember(phrase, phrase)
+            showText(phrase)
+            return
+        }
         showText("Translating…")
         try {
             val pair = "${sourceTag.substringBefore("-")}->${targetLocale.substringBefore("-")}"
@@ -509,7 +540,10 @@ class SubtitleOverlayService : Service() {
             activeTranslator.downloadModelIfNeeded().addOnSuccessListener {
                 if (requestId != translationRequestId) return@addOnSuccessListener
                 activeTranslator.translate(phrase).addOnSuccessListener { result ->
-                    if (requestId == translationRequestId) showText(result)
+                    if (requestId == translationRequestId) {
+                        contextMemory.remember(phrase, result)
+                        showText(result)
+                    }
                 }.addOnFailureListener {
                     if (requestId == translationRequestId) {
                         if (allowOnlineTranslation) translateOnline(phrase, sourceTag, targetLocale, requestId)
@@ -550,7 +584,7 @@ class SubtitleOverlayService : Service() {
                 val translated = json.optJSONObject("responseData")?.optString("translatedText").orEmpty()
                 val statusCode = json.optInt("responseStatus", 0)
                 if (statusCode == 200 && translated.isNotBlank()) {
-                    showTextIfCurrent(requestId, translated)
+                    contextMemory.remember(phrase, translated)\n                    showTextIfCurrent(requestId, translated)
                 } else {
                     showTextIfCurrent(requestId, "Online translation unavailable or daily free limit reached.")
                 }
