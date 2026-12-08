@@ -65,8 +65,6 @@ class SubtitleOverlayService : Service() {
     private var autoDetectSource = true
     private val contextMemory = SubtitleContextMemory()
     private var lastPhrase = ""
-    private var pendingPhrase: String? = null
-    private var pendingPhraseRunnable: Runnable? = null
     private val mainHandler = Handler(Looper.getMainLooper())
     private var active = false
 
@@ -444,9 +442,6 @@ class SubtitleOverlayService : Service() {
             mainHandler.postDelayed(task, 450)
             return
         }
-        pendingPhraseRunnable?.let { mainHandler.removeCallbacks(it) }
-        pendingPhraseRunnable = null
-        pendingPhrase = null
         processPhrase(phrase, bundle)
     }
 
@@ -490,7 +485,7 @@ class SubtitleOverlayService : Service() {
 
     private fun translateRecognizedPhrase(phrase: String, sourceTag: String) {
         val requestId = ++translationRequestId
-        val endpoint = BuildConfig.LIVESUB_API_URL.trim()
+        val endpoint = getSharedPreferences("livesub_settings", MODE_PRIVATE).getString("translation_endpoint", BuildConfig.LIVESUB_API_URL)?.trim().orEmpty()
         if (endpoint.isNotEmpty()) {
             showText("Translating with LiveSub AI…")
             SelfHostedTranslationClient.translate(
@@ -609,9 +604,6 @@ class SubtitleOverlayService : Service() {
     override fun onDestroy() {
         active = false
         contextMemory.clear()
-        pendingPhraseRunnable?.let { mainHandler.removeCallbacks(it) }
-        pendingPhraseRunnable = null
-        pendingPhrase = null
         stopPlaybackCapture()
         recognizer?.cancel()
         recognizer?.destroy()
