@@ -440,7 +440,7 @@ class SubtitleOverlayService : Service() {
                 if (!stable.isNullOrBlank() && stable != lastPhrase) processPhrase(stable, bundle)
             }
             pendingPhraseRunnable = task
-            mainHandler.postDelayed(task, 550)
+            mainHandler.postDelayed(task, 450)
             return
         }
         pendingPhraseRunnable?.let { mainHandler.removeCallbacks(it) }
@@ -580,8 +580,8 @@ class SubtitleOverlayService : Service() {
                 val pair = URLEncoder.encode("$source|$target", "UTF-8")
                 connection = (URL("https://api.mymemory.translated.net/get?q=$q&langpair=$pair").openConnection() as HttpURLConnection).apply {
                     requestMethod = "GET"
-                    connectTimeout = 8000
-                    readTimeout = 10000
+                    connectTimeout = 2500
+                    readTimeout = 4500
                 }
                 val body = connection.inputStream.bufferedReader().use { it.readText() }
                 val json = JSONObject(body)
