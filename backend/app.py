@@ -1,18 +1,20 @@
 """Self-hosted multilingual translation API for LiveSub.
 
-This is an initial inference-server scaffold, not a trained model. It loads an
-open model once per server process. Production deployments need GPU capacity,
-request limits, monitoring, authentication and a queue/load balancer.
+This is an inference wrapper around an existing open model, not a newly trained
+foundation model. Context prompting is experimental and must be quality-tested
+for each language pair before production use.
 """
 import os
 import threading
 from contextlib import asynccontextmanager
-from typing import Optional
+from typing import Dict, List, Optional
 
 import torch
 from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel, Field
 from transformers import AutoModelForSeq2SeqLM, AutoTokenizer
+
+from context_engine import build_context_hint
 
 MODEL_ID = os.getenv("LIVESUB_MODEL_ID", "google/madlad400-3b-mt")
 MAX_INPUT_CHARS = int(os.getenv("LIVESUB_MAX_INPUT_CHARS", "1200"))
@@ -27,12 +29,15 @@ class TranslateRequest(BaseModel):
     text: str = Field(min_length=1, max_length=MAX_INPUT_CHARS)
     target_language: str = Field(min_length=2, max_length=32)
     source_language: Optional[str] = Field(default=None, max_length=32)
+    recent_context: List[str] = Field(default_factory=list, max_length=6)
+    glossary: Dict[str, str] = Field(default_factory=dict, max_length=40)
 
 
 class TranslateResponse(BaseModel):
     translated_text: str
     model: str
     target_language: str
+    context_used: bool
 
 
 @asynccontextmanager
@@ -58,7 +63,7 @@ async def lifespan(app: FastAPI):
     tokenizer = None
 
 
-app = FastAPI(title="LiveSub Self-Hosted Translation API", version="0.1.0", lifespan=lifespan)
+app = FastAPI(title="LiveSub Self-Hosted Translation API", version="0.2.0", lifespan=lifespan)
 
 
 @app.get("/health")
@@ -76,11 +81,19 @@ def translate(request: TranslateRequest):
         raise HTTPException(status_code=503, detail="Translation model is not ready")
 
     # MADLAD-400 uses target-language tags such as <2en>, <2fr>, <2de>.
-    # Pass a model-supported language code (not a display name like 'French').
     target = request.target_language.strip().lower().replace("_", "-")
     if "-" in target:
         target = target.split("-", 1)[0]
-    prompt = f"<2{target}> {request.text.strip()}"
+
+    context_hint = build_context_hint(request.recent_context, request.glossary)
+    cue = request.text.strip()
+    # Keep context separate from the cue so the response is still intended to
+    # represent only the current subtitle. This prompting strategy is experimental.
+    prompt_body = (
+        f"{context_hint}\nCurrent subtitle to translate: {cue}"
+        if context_hint else cue
+    )
+    prompt = f"<2{target}> {prompt_body}"
 
     try:
         with model_lock, torch.inference_mode():
@@ -100,6 +113,7 @@ def translate(request: TranslateRequest):
             translated_text=translated,
             model=MODEL_ID,
             target_language=target,
+            context_used=bool(context_hint),
         )
     except Exception as exc:
         raise HTTPException(status_code=500, detail=f"Translation failed: {type(exc).__name__}") from exc
