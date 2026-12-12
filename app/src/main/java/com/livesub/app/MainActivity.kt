@@ -24,11 +24,30 @@ class MainActivity : Activity() {
         "Vietnamese" to "vi-VN", "Indonesian" to "id-ID", "Malay" to "ms-MY",
         "Urdu" to "ur-PK", "Ukrainian" to "uk-UA", "Polish" to "pl-PL",
         "Swedish" to "sv-SE", "Danish" to "da-DK", "Finnish" to "fi-FI",
-        "Norwegian" to "nb-NO", "Greek" to "el-GR", "Hebrew" to "he-IL",
+        "Norwegian" to "no-NO", "Greek" to "el-GR", "Hebrew" to "he-IL",
         "Czech" to "cs-CZ", "Romanian" to "ro-RO", "Hungarian" to "hu-HU",
         "Bulgarian" to "bg-BG", "Croatian" to "hr-HR", "Serbian" to "sr-RS",
         "Slovak" to "sk-SK", "Marathi" to "mr-IN", "Gujarati" to "gu-IN",
-        "Kannada" to "kn-IN", "Telugu" to "te-IN", "Persian" to "fa-IR"
+        "Kannada" to "kn-IN", "Telugu" to "te-IN",         "Afrikaans" to "af-ZA", "Amharic" to "am-ET", "Asturian" to "ast-ES",
+        "Azerbaijani" to "az-AZ", "Bashkir" to "ba-RU", "Belarusian" to "be-BY",
+        "Bosnian" to "bs-BA", "Breton" to "br-FR", "Catalan" to "ca-ES",
+        "Cebuano" to "ceb-PH", "Welsh" to "cy-GB", "Estonian" to "et-EE",
+        "Fulah" to "ff-SN", "Western Frisian" to "fy-NL", "Irish" to "ga-IE",
+        "Scottish Gaelic" to "gd-GB", "Galician" to "gl-ES", "Hausa" to "ha-NG",
+        "Armenian" to "hy-AM", "Igbo" to "ig-NG", "Ilocano" to "ilo-PH",
+        "Icelandic" to "is-IS", "Javanese" to "jv-ID", "Georgian" to "ka-GE",
+        "Kazakh" to "kk-KZ", "Khmer" to "km-KH", "Luganda" to "lg-UG",
+        "Lingala" to "ln-CD", "Lao" to "lo-LA", "Lithuanian" to "lt-LT",
+        "Latvian" to "lv-LV", "Luxembourgish" to "lb-LU", "Malagasy" to "mg-MG",
+        "Macedonian" to "mk-MK", "Mongolian" to "mn-MN", "Burmese" to "my-MM",
+        "Nepali" to "ne-NP", "Northern Sotho" to "ns-ZA", "Occitan" to "oc-FR",
+        "Punjabi" to "pa-IN", "Pashto" to "ps-AF", "Sindhi" to "sd-IN",
+        "Slovenian" to "sl-SI", "Somali" to "so-SO", "Albanian" to "sq-AL",
+        "Swati" to "ss-SZ", "Sundanese" to "su-ID", "Swahili" to "sw-KE",
+        "Tagalog" to "tl-PH", "Tswana" to "tn-ZA", "Uzbek" to "uz-UZ",
+        "Wolof" to "wo-SN", "Xhosa" to "xh-ZA", "Yiddish" to "yi-IL",
+        "Yoruba" to "yo-NG", "Zulu" to "zu-ZA",
+        "Persian" to "fa-IR"
     )
     private lateinit var target: Spinner
     private lateinit var status: TextView
