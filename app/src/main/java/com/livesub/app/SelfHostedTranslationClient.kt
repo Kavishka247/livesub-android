@@ -77,4 +77,36 @@ object SelfHostedTranslationClient {
             }
         }
     }
+
+    fun checkHealth(endpoint: String, callback: (Result<String>) -> Unit) {
+        Thread({
+            var connection: HttpURLConnection? = null
+            try {
+                val base = endpoint.trim().trimEnd('/')
+                val uri = URI(base)
+                require(uri.scheme == "https") { "Remote translation endpoints must use HTTPS" }
+                require(uri.host != null && uri.userInfo == null && uri.query == null && uri.fragment == null) {
+                    "Enter a valid server address without credentials or query parameters"
+                }
+                connection = URL("$base/health").openConnection() as HttpURLConnection
+                connection.apply {
+                    requestMethod = "GET"
+                    connectTimeout = 3500
+                    readTimeout = 5000
+                    setRequestProperty("Accept", "application/json")
+                }
+                val status = connection.responseCode
+                val stream = if (status in 200..299) connection.inputStream else connection.errorStream
+                val response = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
+                if (status !in 200..299) error("AI server returned HTTP $status")
+                val json = JSONObject(response)
+                if (!json.optBoolean("ready", false)) error("AI server is reachable, but its translation model is not ready")
+                callback(Result.success("AI server connected. Translation model reports ready."))
+            } catch (error: Exception) {
+                callback(Result.failure(error))
+            } finally {
+                connection?.disconnect()
+            }
+        }, "LiveSubHealthCheck").apply { isDaemon = true }.start()
+    }
 }
