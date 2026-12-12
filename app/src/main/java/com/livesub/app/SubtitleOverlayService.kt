@@ -63,6 +63,7 @@ class SubtitleOverlayService : Service() {
     private var targetLocale = "si-LK"
     private var allowOnlineTranslation = false
     private var autoDetectSource = true
+    @Volatile private var speechLanguageDetected = false
     private val contextMemory = SubtitleContextMemory()
     private var lastPhrase = ""
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -93,6 +94,7 @@ class SubtitleOverlayService : Service() {
                 promoteToForeground(false)
                 sourceLocale = intent.getStringExtra(EXTRA_SOURCE) ?: "auto"
                 autoDetectSource = sourceLocale == "auto"
+                speechLanguageDetected = false
                 contextMemory.clear()
                 targetLocale = intent.getStringExtra(EXTRA_TARGET) ?: "si-LK"
                 allowOnlineTranslation = intent.getBooleanExtra(EXTRA_ALLOW_ONLINE_TRANSLATION, false)
@@ -104,6 +106,7 @@ class SubtitleOverlayService : Service() {
                 promoteToForeground(true)
                 sourceLocale = intent.getStringExtra(EXTRA_SOURCE) ?: "auto"
                 autoDetectSource = sourceLocale == "auto"
+                speechLanguageDetected = false
                 contextMemory.clear()
                 targetLocale = intent.getStringExtra(EXTRA_TARGET) ?: "si-LK"
                 allowOnlineTranslation = intent.getBooleanExtra(EXTRA_ALLOW_ONLINE_TRANSLATION, false)
@@ -422,7 +425,10 @@ class SubtitleOverlayService : Service() {
         val detected = bundle?.getString(SpeechRecognizer.DETECTED_LANGUAGE)
             ?.trim()
             ?.takeIf { it.isNotBlank() && it != "und" && it != "auto" }
-        if (detected != null) sourceLocale = detected
+        if (detected != null) {
+            sourceLocale = detected
+            speechLanguageDetected = true
+        }
     }
 
     private var pendingPartialText: String = ""
@@ -458,14 +464,14 @@ class SubtitleOverlayService : Service() {
         pendingPartialText = phrase
         pendingPartialBundle = Bundle(bundle)
         mainHandler.removeCallbacks(partialCommit)
-        mainHandler.postDelayed(partialCommit, 900L)
+        mainHandler.postDelayed(partialCommit, 500L)
     }
 
     private fun processPhrase(phrase: String, bundle: Bundle?) {
         if (phrase.isBlank() || phrase == lastPhrase) return
         lastPhrase = phrase
         updateDetectedLanguage(bundle)
-        if (autoDetectSource) {
+        if (autoDetectSource && !speechLanguageDetected) {
             identifyLanguageFromText(phrase)
             return
         }
