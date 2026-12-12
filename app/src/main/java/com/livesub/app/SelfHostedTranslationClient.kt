@@ -103,7 +103,15 @@ object SelfHostedTranslationClient {
                 val status = connection.responseCode
                 val stream = if (status in 200..299) connection.inputStream else connection.errorStream
                 val response = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
-                if (status !in 200..299) error("AI server returned HTTP $status")
+                if (status !in 200..299) {
+                    val detail = try {
+                        JSONObject(response).optString("detail").take(180)
+                    } catch (_: Exception) { "" }
+                    if (status == 401) {
+                        error("HTTP 401: The API key saved in LiveSub does not match the server's LIVESUB_API_KEY secret. Check that both values are identical.")
+                    }
+                    error(if (detail.isNotBlank()) "AI server HTTP $status: $detail" else "AI server returned HTTP $status")
+                }
                 val json = JSONObject(response)
                 if (!json.optBoolean("ready", false)) error("AI server is reachable, but its translation model is not ready")
                 callback(Result.success("AI server connected. Translation model reports ready."))
