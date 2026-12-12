@@ -33,7 +33,7 @@ class ContextEngineTests(unittest.TestCase):
 
     def test_clean_text_collapses_whitespace(self):
         from backend.context_engine import clean_text
-        self.assertEqual(clean_text("  Hello\\n   there  "), "Hello there")
+        self.assertEqual(clean_text("  Hello\n   there  "), "Hello there")
 
     def test_split_preserves_all_text(self):
         source = "One sentence. Another sentence that is much longer than the limit."
