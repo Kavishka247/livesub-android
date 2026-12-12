@@ -544,11 +544,14 @@ class SubtitleOverlayService : Service() {
 
     private fun translateRecognizedPhrase(phrase: String, sourceTag: String) {
         val requestId = ++translationRequestId
-        val endpoint = getSharedPreferences("livesub_settings", MODE_PRIVATE).getString("translation_endpoint", BuildConfig.LIVESUB_API_URL)?.trim().orEmpty()
-        if (endpoint.isNotEmpty()) {
+        val preferences = getSharedPreferences("livesub_settings", MODE_PRIVATE)
+        val endpoint = preferences.getString("translation_endpoint", BuildConfig.LIVESUB_API_URL)?.trim().orEmpty()
+        val apiKey = preferences.getString("translation_api_key", "").orEmpty()
+        if (endpoint.isNotEmpty() && apiKey.isNotBlank()) {
             showText("Translating with LiveSub AI…")
             SelfHostedTranslationClient.translate(
                 endpoint,
+                apiKey,
                 phrase,
                 targetLocale,
                 sourceTag,
