@@ -24,6 +24,7 @@ object SelfHostedTranslationClient {
 
     fun translate(
         endpoint: String,
+        apiKey: String,
         text: String,
         targetLanguage: String,
         sourceLanguage: String,
@@ -34,6 +35,7 @@ object SelfHostedTranslationClient {
             var connection: HttpURLConnection? = null
             try {
                 val base = endpoint.trim().trimEnd('/')
+                require(apiKey.isNotBlank()) { "Enter the private server API key" }
                 val uri = URI(base)
                 require(uri.scheme == "https") {
                     "Remote translation endpoints must use HTTPS"
