@@ -91,7 +91,7 @@ class MainActivity : Activity() {
                     status.text = "Add an AI server address first."
                 } else {
                     status.text = "Checking AI server and model readiness…"
-                    SelfHostedTranslationClient.checkHealth(endpoint) { result ->
+                    SelfHostedTranslationClient.checkHealth(endpoint, settings.getString("translation_api_key", "").orEmpty()) { result ->
                         runOnUiThread {
                             result.onSuccess { status.text = it }
                                 .onFailure { status.text = "AI server check failed: ${it.message ?: "Not reachable"}" }
@@ -152,17 +152,33 @@ class MainActivity : Activity() {
             inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_URI
             setText(settings.getString("translation_endpoint", ""))
         }
+        val keyField = EditText(this).apply {
+            setSingleLine(true)
+            hint = "Private server API key"
+            inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
+            setText(settings.getString("translation_api_key", ""))
+        }
+        val fields = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(8), dp(4), dp(8), dp(4))
+            addView(field)
+            addView(keyField)
+        }
         AlertDialog.Builder(this)
-            .setTitle("LiveSub AI server address")
-            .setMessage("Enter a secured HTTPS server address. Do not enter passwords or API keys here.")
-            .setView(field)
+            .setTitle("LiveSub AI server")
+            .setMessage("Enter the secured HTTPS server address and its private API key. The key is saved on this phone only. Never share it in chat or publish it.")
+            .setView(fields)
             .setPositiveButton("Save") { _, _ ->
                 val value = field.text.toString().trim().trimEnd('/')
+                val key = keyField.text.toString().trim()
                 val secure = value.startsWith("https://")
                 if (value.isEmpty() || secure) {
-                    settings.edit().putString("translation_endpoint", value).apply()
+                    settings.edit()
+                        .putString("translation_endpoint", value)
+                        .putString("translation_api_key", key)
+                        .apply()
                     serverStatus?.text = "AI server: " + if (value.isEmpty()) "Not connected" else "Address saved"
-                    status.text = "AI server address saved. The server must be running and reachable."
+                    status.text = "AI server settings saved. The server must be running and reachable."
                 } else {
                     status.text = "Use a secured HTTPS server address."
                 }
