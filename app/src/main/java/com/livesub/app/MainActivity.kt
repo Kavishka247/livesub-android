@@ -154,18 +154,17 @@ class MainActivity : Activity() {
         }
         AlertDialog.Builder(this)
             .setTitle("LiveSub AI server address")
-            .setMessage("Enter your own secured HTTPS server address. For a server running on this same phone, use http://127.0.0.1:PORT. Do not enter passwords or API keys here.")
+            .setMessage("Enter a secured HTTPS server address. Do not enter passwords or API keys here.")
             .setView(field)
             .setPositiveButton("Save") { _, _ ->
                 val value = field.text.toString().trim().trimEnd('/')
-                val local = value.startsWith("http://127.0.0.1:") || value.startsWith("http://localhost:")
                 val secure = value.startsWith("https://")
-                if (value.isEmpty() || local || secure) {
+                if (value.isEmpty() || secure) {
                     settings.edit().putString("translation_endpoint", value).apply()
                     serverStatus?.text = "AI server: " + if (value.isEmpty()) "Not connected" else "Address saved"
                     status.text = "AI server address saved. The server must be running and reachable."
                 } else {
-                    status.text = "Use HTTPS for remote servers, or localhost for a same-phone server."
+                    status.text = "Use a secured HTTPS server address."
                 }
             }
             .setNegativeButton("Cancel", null)
