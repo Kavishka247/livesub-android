@@ -37,8 +37,7 @@ export default {
     if (request.method === "OPTIONS") {
       return new Response(null, { status: 204, headers: { "access-control-allow-methods": "GET, POST, OPTIONS", "access-control-allow-headers": "Content-Type, X-API-Key" } });
     }
-    if (!authorized(request, env)) return json({ detail: "Invalid API key" }, 401);
-
+    // Health is public and reveals no secrets; it verifies deployment without an API key.
     if (url.pathname === "/health" && request.method === "GET") {
       return json({ status: "ok", ready: true, model: MODEL, device: "cloudflare-workers-ai", translation_mode: "m2m100_multilingual_baseline" });
     }
@@ -46,6 +45,9 @@ export default {
     if (url.pathname !== "/translate" || request.method !== "POST") {
       return json({ detail: "Not found" }, 404);
     }
+
+    // Only translation requests consume AI resources and therefore require a key.
+    if (!authorized(request, env)) return json({ detail: "Invalid API key. Set the same LIVESUB_API_KEY in Cloudflare and LiveSub." }, 401);
 
     let input: TranslateRequest;
     try {
