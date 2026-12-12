@@ -492,6 +492,10 @@ class SubtitleOverlayService : Service() {
                         showText("Could not identify this sentence. Speak a little more clearly or try a longer sentence.")
                     } else {
                         sourceLocale = languageCode
+                        // Keep the detected language for the rest of this capture session.
+                        // Re-identifying every subtitle cue adds latency and can discard cues
+                        // while earlier language-identification callbacks are still running.
+                        speechLanguageDetected = true
                         translateRecognizedPhrase(phrase, languageCode)
                     }
                 }
