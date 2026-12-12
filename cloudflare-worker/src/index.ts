@@ -22,9 +22,9 @@ function json(data: unknown, status = 200): Response {
 }
 
 function authorized(request: Request, env: Env): boolean {
-  const supplied = request.headers.get("X-API-Key") || "";
-  return !!env.LIVESUB_API_KEY && supplied.length === env.LIVESUB_API_KEY.length &&
-    supplied === env.LIVESUB_API_KEY;
+  const supplied = (request.headers.get("X-API-Key") || "").trim();
+  const expected = (env.LIVESUB_API_KEY || "").trim();
+  return !!expected && !!supplied && supplied === expected;
 }
 
 function languageCode(value: string | undefined): string {
