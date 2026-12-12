@@ -57,7 +57,8 @@ object SelfHostedTranslationClient {
                     readTimeout = 12000
                     doOutput = true
                     setRequestProperty("Content-Type", "application/json; charset=utf-8")
-                    setRequestProperty("Accept", "application/json")\n                    setRequestProperty("X-API-Key", apiKey)
+                    setRequestProperty("Accept", "application/json")
+                    setRequestProperty("X-API-Key", apiKey)
                 }
                 connection.outputStream.use { it.write(body.toByteArray(StandardCharsets.UTF_8)) }
                 val status = connection.responseCode
