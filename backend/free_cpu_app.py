@@ -71,8 +71,8 @@ app = FastAPI(
 
 
 @app.get("/health")
-def health(x_api_key: Optional[str] = Header(default=None)):
-    require_api_key(x_api_key)
+def health():
+    # Public readiness probe; only /translate consumes protected model resources.
     ready = model is not None and tokenizer is not None
     return {
         "status": "ok" if ready else "loading",
