@@ -55,7 +55,7 @@ object SelfHostedTranslationClient {
                     readTimeout = 12000
                     doOutput = true
                     setRequestProperty("Content-Type", "application/json; charset=utf-8")
-                    setRequestProperty("Accept", "application/json")
+                    setRequestProperty("Accept", "application/json")\n                    setRequestProperty("X-API-Key", apiKey)
                 }
                 connection.outputStream.use { it.write(body.toByteArray(StandardCharsets.UTF_8)) }
                 val status = connection.responseCode
@@ -78,11 +78,12 @@ object SelfHostedTranslationClient {
         }
     }
 
-    fun checkHealth(endpoint: String, callback: (Result<String>) -> Unit) {
+    fun checkHealth(endpoint: String, apiKey: String, callback: (Result<String>) -> Unit) {
         Thread({
             var connection: HttpURLConnection? = null
             try {
                 val base = endpoint.trim().trimEnd('/')
+                require(apiKey.isNotBlank()) { "Enter the private server API key" }
                 val uri = URI(base)
                 require(uri.scheme == "https") { "Remote translation endpoints must use HTTPS" }
                 require(uri.host != null && uri.userInfo == null && uri.query == null && uri.fragment == null) {
@@ -94,6 +95,7 @@ object SelfHostedTranslationClient {
                     connectTimeout = 3500
                     readTimeout = 5000
                     setRequestProperty("Accept", "application/json")
+                    setRequestProperty("X-API-Key", apiKey)
                 }
                 val status = connection.responseCode
                 val stream = if (status in 200..299) connection.inputStream else connection.errorStream
