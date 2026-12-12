@@ -83,6 +83,23 @@ class MainActivity : Activity() {
             setOnClickListener { configureServer() }
         }
         serverStatus = text("AI server: " + if (settings.getString("translation_endpoint", "").isNullOrBlank()) "Not connected" else "Address saved", 13f, 0xFFFFD18A.toInt())
+        val testServer = Button(this).apply {
+            text = "Test AI server connection"
+            setOnClickListener {
+                val endpoint = settings.getString("translation_endpoint", BuildConfig.LIVESUB_API_URL)?.trim().orEmpty()
+                if (endpoint.isBlank()) {
+                    status.text = "Add an AI server address first."
+                } else {
+                    status.text = "Checking AI server and model readiness…"
+                    SelfHostedTranslationClient.checkHealth(endpoint) { result ->
+                        runOnUiThread {
+                            result.onSuccess { status.text = it }
+                                .onFailure { status.text = "AI server check failed: ${it.message ?: "Not reachable"}" }
+                        }
+                    }
+                }
+            }
+        }
         val startMic = Button(this).apply {
             text = "Start using microphone"
             setOnClickListener { startMicrophoneMode() }
@@ -99,7 +116,7 @@ class MainActivity : Activity() {
             }
         }
         status = text("Status: Ready", 14f, 0xFF8FE3B0.toInt())
-        listOf(allow, server, serverStatus!!, startMic, startPlayback, stop, status).forEach {
+        listOf(allow, server, testServer, serverStatus!!, startMic, startPlayback, stop, status).forEach {
             root.addView(it, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin=dp(8) })
         }
         root.addView(text("Video-app audio mode needs Android 13 or newer and your approval of the screen/audio capture prompt. Some apps block capture, so it may not work with every video.", 13f, 0xFFD5DEEA.toInt()))
