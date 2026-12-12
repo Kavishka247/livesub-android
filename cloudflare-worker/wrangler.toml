@@ -1,0 +1,6 @@
+name = "livesub-translation"
+main = "src/index.ts"
+compatibility_date = "2026-12-12"
+
+[ai]
+binding = "AI"
