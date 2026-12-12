@@ -35,7 +35,6 @@ object SelfHostedTranslationClient {
             var connection: HttpURLConnection? = null
             try {
                 val base = endpoint.trim().trimEnd('/')
-                require(apiKey.isNotBlank()) { "Enter the private server API key" }
                 val uri = URI(base)
                 require(uri.scheme == "https") {
                     "Remote translation endpoints must use HTTPS"
@@ -98,7 +97,6 @@ object SelfHostedTranslationClient {
                     connectTimeout = 3500
                     readTimeout = 5000
                     setRequestProperty("Accept", "application/json")
-                    setRequestProperty("X-API-Key", apiKey)
                 }
                 val status = connection.responseCode
                 val stream = if (status in 200..299) connection.inputStream else connection.errorStream
