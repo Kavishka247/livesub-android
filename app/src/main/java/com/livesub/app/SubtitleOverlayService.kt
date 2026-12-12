@@ -426,8 +426,30 @@ class SubtitleOverlayService : Service() {
             ?.trim()
             ?.takeIf { it.isNotBlank() && it != "und" && it != "auto" }
         if (detected != null) {
-            sourceLocale = detected
+            sourceLocale = when (detected.substringBefore("-").lowercase()) {
+                "ta" -> "ta-IN"
+                "ml" -> "ml-IN"
+                else -> detected
+            }
             speechLanguageDetected = true
+        }
+    }
+
+    // Prefer the actual writing system when the recognizer returns native-script
+    // Tamil or Malayalam. Provider language labels can otherwise be missing or wrong.
+    private fun detectIndicScriptLanguage(text: String): String? {
+        var tamil = 0
+        var malayalam = 0
+        text.codePoints().forEach { cp ->
+            when (cp) {
+                in 0x0B80..0x0BFF -> tamil++
+                in 0x0D00..0x0D7F -> malayalam++
+            }
+        }
+        return when {
+            tamil >= 2 && tamil > malayalam -> "ta-IN"
+            malayalam >= 2 && malayalam > tamil -> "ml-IN"
+            else -> null
         }
     }
 
@@ -460,20 +482,31 @@ class SubtitleOverlayService : Service() {
         // Translate a stable, meaningful partial hypothesis instead of waiting
         // for the recognizer's often much later final callback. The short debounce
         // avoids flashing unstable one-word hypotheses.
-        if (phrase.split(Regex("\\s+")).size < 3 || phrase.length < 14) return
+        if (phrase.split(Regex("\\s+")).size < 2 || phrase.length < 8) return
         pendingPartialText = phrase
         pendingPartialBundle = Bundle(bundle)
         mainHandler.removeCallbacks(partialCommit)
-        mainHandler.postDelayed(partialCommit, 500L)
+        mainHandler.postDelayed(partialCommit, 350L)
     }
 
     private fun processPhrase(phrase: String, bundle: Bundle?) {
         if (phrase.isBlank() || phrase == lastPhrase) return
         lastPhrase = phrase
-        updateDetectedLanguage(bundle)
-        if (autoDetectSource && !speechLanguageDetected) {
-            identifyLanguageFromText(phrase)
-            return
+        if (autoDetectSource) {
+            val scriptLanguage = detectIndicScriptLanguage(phrase)
+            if (scriptLanguage != null) {
+                sourceLocale = scriptLanguage
+                speechLanguageDetected = true
+                translateRecognizedPhrase(phrase, scriptLanguage)
+                return
+            }
+            updateDetectedLanguage(bundle)
+            if (!speechLanguageDetected) {
+                identifyLanguageFromText(phrase)
+                return
+            }
+        } else {
+            updateDetectedLanguage(bundle)
         }
         translateRecognizedPhrase(phrase, sourceLocale)
     }
