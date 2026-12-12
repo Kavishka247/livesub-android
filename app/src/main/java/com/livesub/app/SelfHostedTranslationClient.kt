@@ -85,7 +85,6 @@ object SelfHostedTranslationClient {
             var connection: HttpURLConnection? = null
             try {
                 val base = endpoint.trim().trimEnd('/')
-                require(apiKey.isNotBlank()) { "Enter the private server API key" }
                 val uri = URI(base)
                 require(uri.scheme == "https") { "Remote translation endpoints must use HTTPS" }
                 require(uri.host != null && uri.userInfo == null && uri.query == null && uri.fragment == null) {
