@@ -171,13 +171,11 @@ class MainActivity : Activity() {
             .show()
     }
 
+    // This build never sends recognized speech to a third-party translation API.
+    // Translation stays on-device unless the user deliberately configures a private server.
     private fun confirmOnlineTranslation(onContinue: () -> Unit) {
-        AlertDialog.Builder(this)
-            .setTitle("Allow online translation?")
-            .setMessage("If no LiveSub AI server is configured, LiveSub may use the basic free MyMemory translation service for unsupported offline language pairs. It has daily limits and is not film-quality. Recognized speech text is sent online. Continue?")
-            .setPositiveButton("Allow") { _, _ -> onlineTranslationAllowed = true; onContinue() }
-            .setNegativeButton("Offline only") { _, _ -> onlineTranslationAllowed = false; onContinue() }
-            .show()
+        onlineTranslationAllowed = false
+        onContinue()
     }
 
     private fun startMicrophoneMode() {
