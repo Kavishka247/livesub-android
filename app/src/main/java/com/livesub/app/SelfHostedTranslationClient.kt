@@ -35,9 +35,7 @@ object SelfHostedTranslationClient {
             try {
                 val base = endpoint.trim().trimEnd('/')
                 val uri = URI(base)
-                val localHost = uri.host == "127.0.0.1" ||
-                    uri.host == "localhost" || uri.host == "::1"
-                require(uri.scheme == "https" || (uri.scheme == "http" && localHost)) {
+                require(uri.scheme == "https") {
                     "Remote translation endpoints must use HTTPS"
                 }
                 require(uri.host != null && uri.userInfo == null && uri.query == null && uri.fragment == null) {
