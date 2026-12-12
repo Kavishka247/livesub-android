@@ -169,7 +169,7 @@ class MainActivity : Activity() {
             setSingleLine(true)
             hint = "https://your-private-server.example"
             inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_URI
-            setText(settings.getString("translation_endpoint", ""))
+            setText(settings.getString("translation_endpoint", "").orEmpty().ifBlank { BuildConfig.LIVESUB_API_URL })
         }
         val keyField = EditText(this).apply {
             setSingleLine(true)
