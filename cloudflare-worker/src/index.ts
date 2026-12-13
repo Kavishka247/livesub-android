@@ -37,8 +37,10 @@ export default {
     if (request.method === "OPTIONS") {
       return new Response(null, { status: 204, headers: { "access-control-allow-methods": "GET, POST, OPTIONS", "access-control-allow-headers": "Content-Type, X-API-Key" } });
     }
-    // Health is public and reveals no secrets; it verifies deployment without an API key.
+    // Health checks use the same key as translation so the app can verify
+    // both deployment reachability and that its saved credential matches.
     if (url.pathname === "/health" && request.method === "GET") {
+      if (!authorized(request, env)) return json({ detail: "Invalid API key. The app key must match the server's LIVESUB_API_KEY secret." }, 401);
       return json({ status: "ok", ready: true, model: MODEL, device: "cloudflare-workers-ai", translation_mode: "m2m100_multilingual_baseline" });
     }
 
