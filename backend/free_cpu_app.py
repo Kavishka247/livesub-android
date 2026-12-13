@@ -113,6 +113,11 @@ def call_gemini(prompt: str) -> str:
 
 app = FastAPI(title="LiveSub Gemini Translation API", version="2.0.0")
 
+@app.get("/healthz")
+def render_health_check():
+    # Public liveness endpoint used only by Render's platform health monitor.
+    return {"status": "ok"}
+
 @app.get("/health")
 def health(x_api_key: Optional[str] = Header(default=None)):
     require_api_key(x_api_key)
