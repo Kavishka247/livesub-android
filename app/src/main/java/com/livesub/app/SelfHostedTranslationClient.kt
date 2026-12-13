@@ -52,8 +52,8 @@ object SelfHostedTranslationClient {
                 connection = URL("$base/translate").openConnection() as HttpURLConnection
                 connection.apply {
                     requestMethod = "POST"
-                    connectTimeout = 3500
-                    readTimeout = 12000
+                    connectTimeout = 5000
+                    readTimeout = 25000
                     doOutput = true
                     setRequestProperty("Content-Type", "application/json; charset=utf-8")
                     setRequestProperty("Accept", "application/json")
@@ -96,6 +96,7 @@ object SelfHostedTranslationClient {
                     connectTimeout = 3500
                     readTimeout = 5000
                     setRequestProperty("Accept", "application/json")
+                    setRequestProperty("X-API-Key", apiKey)
                 }
                 val status = connection.responseCode
                 val stream = if (status in 200..299) connection.inputStream else connection.errorStream
@@ -111,7 +112,7 @@ object SelfHostedTranslationClient {
                 }
                 val json = JSONObject(response)
                 if (!json.optBoolean("ready", false)) error("AI server is reachable, but its translation model is not ready")
-                callback(Result.success("AI server connected. Translation model reports ready."))
+                callback(Result.success("LiveSub server is reachable and the saved API key is accepted. A translation request is still needed to test model availability."))
             } catch (error: Exception) {
                 callback(Result.failure(error))
             } finally {
