@@ -206,11 +206,21 @@ class MainActivity : Activity() {
             .show()
     }
 
-    // This build never sends recognized speech to a third-party translation API.
-    // Translation stays on-device unless the user deliberately configures a private server.
+    // Online translation sends recognized subtitle text to the configured server.
+    // The user must explicitly consent before starting an online translation session.
     private fun confirmOnlineTranslation(onContinue: () -> Unit) {
-        onlineTranslationAllowed = false
-        onContinue()
+        AlertDialog.Builder(this)
+            .setTitle("Allow online AI translation?")
+            .setMessage("Recognized subtitle text will be sent over HTTPS to your configured LiveSub server, which forwards it to Google Gemini for translation. Do not use this with private or sensitive conversations.")
+            .setPositiveButton("Allow and continue") { _, _ ->
+                onlineTranslationAllowed = true
+                onContinue()
+            }
+            .setNegativeButton("Cancel") { _, _ ->
+                onlineTranslationAllowed = false
+                status.text = "Online translation was not enabled."
+            }
+            .show()
     }
 
     private fun startMicrophoneMode() {
