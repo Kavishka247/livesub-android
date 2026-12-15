@@ -253,16 +253,10 @@ class SubtitleOverlayService : Service() {
     @Suppress("DEPRECATION")
     private fun beginPlaybackCapture(startIntent: Intent) {
         if (Build.VERSION.SDK_INT < 33) {
-            showText("Internal audio recognition requires Android 13 or newer.")
+            showText("Internal audio capture requires Android 13 or newer.")
             stopSelf()
             return
         }
-        if (!SpeechRecognizer.isRecognitionAvailable(this)) {
-            showText("No compatible speech recognition service is installed.")
-            stopSelf()
-            return
-        }
-
         val resultCode = startIntent.getIntExtra(EXTRA_PROJECTION_RESULT, Activity.RESULT_CANCELED)
         val consentData = if (Build.VERSION.SDK_INT >= 33)
             startIntent.getParcelableExtra(EXTRA_PROJECTION_DATA, Intent::class.java)
@@ -307,7 +301,6 @@ class SubtitleOverlayService : Service() {
                 SAMPLE_RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT
             )
             if (minBuffer <= 0) throw IllegalStateException("AudioRecord format is not supported")
-
             val record = AudioRecord.Builder()
                 .setAudioFormat(format)
                 .setBufferSizeInBytes(maxOf(minBuffer * 2, SAMPLE_RATE))
@@ -317,83 +310,83 @@ class SubtitleOverlayService : Service() {
                 record.release()
                 throw IllegalStateException("Could not initialize Android playback capture")
             }
-
-            val pipe = ParcelFileDescriptor.createPipe()
-            playbackReadPipe = pipe[0]
-            playbackOutput = ParcelFileDescriptor.AutoCloseOutputStream(pipe[1])
             playbackRecord = record
-
-            // Keep internal playback audio isolated. Mixing two independent AudioRecord
-            // clocks can lose samples and distort timing; room audio belongs in mic mode.
             playbackMicRecord = null
-
-            val sr = SpeechRecognizer.createSpeechRecognizer(this)
-            recognizer = sr
-            val playbackListener = Proxy.newProxyInstance(
-                RecognitionListener::class.java.classLoader,
-                arrayOf(RecognitionListener::class.java)
-            ) { _, method, args ->
-                when (method.name) {
-                    "onReadyForSpeech" -> showText("Capturing video-app audio…")
-                    "onPartialResults" -> handle(args?.firstOrNull() as? Bundle, false)
-                    "onSegmentResults", "onResults" ->
-                        handle(args?.firstOrNull() as? Bundle, true)
-                    "onLanguageDetection" -> updateDetectedLanguage(args?.firstOrNull() as? Bundle)
-                    "onError" -> {
-                        showText("This phone's speech service may not support live audio input. Try microphone mode.")
-                        stopPlaybackCapture()
-                        stopSelf()
-                    }
-                }
-                null
-            } as RecognitionListener
-            sr.setRecognitionListener(playbackListener)
-
-            val speechIntent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
-                putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-                if (Build.VERSION.SDK_INT >= 34) {
-                    putExtra(RecognizerIntent.EXTRA_ENABLE_LANGUAGE_DETECTION, true)
-                    putExtra(RecognizerIntent.EXTRA_ENABLE_LANGUAGE_SWITCH, RecognizerIntent.LANGUAGE_SWITCH_BALANCED)
-                }
-                putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
-                putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
-                putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE, playbackReadPipe)
-                putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE_CHANNEL_COUNT, 1)
-                putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE_ENCODING, AudioFormat.ENCODING_PCM_16BIT)
-                putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE_SAMPLING_RATE, SAMPLE_RATE)
-                putExtra(RecognizerIntent.EXTRA_SEGMENTED_SESSION, RecognizerIntent.EXTRA_AUDIO_SOURCE)
-            }
-            sr.startListening(speechIntent)
 
             record.startRecording()
             if (record.recordingState != AudioRecord.RECORDSTATE_RECORDING)
                 throw IllegalStateException("Android did not start playback audio capture")
             playbackCaptureActive = true
+            val preferences = getSharedPreferences("livesub_settings", MODE_PRIVATE)
+            val endpoint = preferences.getString("translation_endpoint", BuildConfig.LIVESUB_API_URL)?.trim().orEmpty()
+            val apiKey = preferences.getString("translation_api_key", "").orEmpty()
+            if (endpoint.isBlank() || apiKey.isBlank())
+                throw IllegalStateException("Connect the LiveSub server and save its API key first.")
+
             playbackThread = Thread({
-                val playbackBuffer = ByteArray(4096)
+                val readBuffer = ByteArray(4096)
+                val chunkSize = SAMPLE_RATE * 2 * 6
+                val chunk = ByteArray(chunkSize)
+                var filled = 0
                 try {
                     while (playbackCaptureActive) {
-                        val count = record.read(
-                            playbackBuffer, 0, playbackBuffer.size, AudioRecord.READ_BLOCKING
-                        )
+                        val count = record.read(readBuffer, 0, readBuffer.size, AudioRecord.READ_BLOCKING)
                         if (count > 0) {
-                            val evenCount = count and -2
-                            if (evenCount > 0) playbackOutput?.write(playbackBuffer, 0, evenCount)
+                            val usable = count and -2
+                            var offset = 0
+                            while (offset < usable) {
+                                val copy = minOf(chunkSize - filled, usable - offset)
+                                System.arraycopy(readBuffer, offset, chunk, filled, copy)
+                                filled += copy
+                                offset += copy
+                                if (filled == chunkSize) {
+                                    val audioChunk = chunk.copyOf()
+                                    // Skip near-silence so empty intervals do not consume free API quota.
+                                    var energy = 0L
+                                    var samples = 0
+                                    var i = 0
+                                    while (i + 1 < audioChunk.size) {
+                                        val sample = ((audioChunk[i + 1].toInt() shl 8) or (audioChunk[i].toInt() and 0xff)).toShort().toInt()
+                                        energy += kotlin.math.abs(sample).toLong()
+                                        samples++
+                                        i += 2
+                                    }
+                                    val averageEnergy = if (samples > 0) energy / samples else 0L
+                                    if (averageEnergy >= 180L) {
+                                        AudioChunkTranslationClient.translate(
+                                            endpoint, apiKey, audioChunk, targetLocale, sourceLocale,
+                                            contextMemory.recentSourceDialogue()
+                                        ) { result ->
+                                            mainHandler.post {
+                                                result.onSuccess { translated ->
+                                                    if (translated.isNotBlank()) {
+                                                        contextMemory.remember("[audio segment]", translated)
+                                                        showText(translated)
+                                                    }
+                                                }.onFailure { error ->
+                                                    showText("LiveSub audio: ${error.message ?: "request failed"}")
+                                                }
+                                            }
+                                        }
+                                    }
+                                    filled = 0
+                                }
+                            }
                         } else if (count < 0) {
                             throw IllegalStateException("Playback audio read failed: $count")
                         }
                     }
-                } catch (_: Exception) {
-                    if (playbackCaptureActive) showText("Audio stream stopped. Check whether the source app allows audio capture.")
+                } catch (e: Exception) {
+                    if (playbackCaptureActive)
+                        mainHandler.post { showText("Audio stream stopped: ${e.message ?: "capture error"}") }
                 } finally {
-                    try { playbackOutput?.close() } catch (_: Exception) {}
-                    playbackOutput = null
+                    playbackCaptureActive = false
                     try { record.stop() } catch (_: Exception) {}
                     try { record.release() } catch (_: Exception) {}
                     if (playbackRecord === record) playbackRecord = null
                 }
-            }, "LiveSubPlaybackAudio").apply { start() }
-            showText("Capturing eligible video-app audio. Use microphone mode for room audio.")
+            }, "LiveSubGeminiAudioCapture").apply { isDaemon = true; start() }
+            showText("LiveSub AI is listening to video audio…")
         } catch (e: Exception) {
             showText("Could not start internal audio: ${e.message ?: "unsupported device"}")
             stopPlaybackCapture()
