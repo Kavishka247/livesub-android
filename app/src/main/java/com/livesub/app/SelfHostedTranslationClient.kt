@@ -6,20 +6,17 @@ import java.net.HttpURLConnection
 import java.net.URI
 import java.net.URL
 import java.nio.charset.StandardCharsets
-import java.util.concurrent.ArrayBlockingQueue
+import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
 
 /** Optional client for a privately hosted LiveSub model endpoint. */
 object SelfHostedTranslationClient {
-    // Speech recognizers can emit many partial/final cues. Keep one request running
-    // and only one waiting; dropping an obsolete queued cue is safer than building
-    // an unbounded backlog that makes subtitles appear tens of seconds late.
+    // Process subtitle cues in order and do not silently discard recognized sentences.
     private val requests = ThreadPoolExecutor(
         1, 1, 0L, TimeUnit.MILLISECONDS,
-        ArrayBlockingQueue(1),
-        { task -> Thread(task, "LiveSubPrivateTranslation").apply { isDaemon = true } },
-        ThreadPoolExecutor.DiscardOldestPolicy()
+        LinkedBlockingQueue(),
+        { task -> Thread(task, "LiveSubPrivateTranslation").apply { isDaemon = true } }
     )
 
     fun translate(
