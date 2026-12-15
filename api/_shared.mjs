@@ -17,7 +17,8 @@ export function json(data, status=200) {
 }
 export function authorized(req) {
   const expected=process.env.LIVESUB_API_KEY||"";
-  const supplied=req.headers.get("x-api-key")||"";
+  const headers=req?.headers;
+  const supplied=(typeof headers?.get==="function" ? headers.get("x-api-key") : (headers?.["x-api-key"]||headers?.["X-API-Key"]||headers?.["X-Api-Key"]))||"";
   if(!expected||!supplied) return false;
   const a=Buffer.from(expected), b=Buffer.from(supplied);
   return a.length===b.length && timingSafeEqual(a,b);
