@@ -7,16 +7,31 @@ import java.net.HttpURLConnection
 import java.net.URI
 import java.net.URL
 import java.nio.charset.StandardCharsets
-import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.ArrayBlockingQueue
 import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
 
 /** Sends short 16 kHz mono PCM chunks to the LiveSub Gemini audio endpoint. */
 object AudioChunkTranslationClient {
+    // Bound pending audio: an unbounded queue causes subtitles to drift behind playback.
+    // When overloaded, discard the oldest waiting chunk and prioritize current audio.
+    private class PendingAudioRequest(
+        private val onDropped: () -> Unit,
+        private val work: () -> Unit
+    ) : Runnable {
+        override fun run() = work()
+        fun reportDropped() = onDropped()
+    }
+
     private val requests = ThreadPoolExecutor(
         1, 1, 0L, TimeUnit.MILLISECONDS,
-        LinkedBlockingQueue(),
-        { task -> Thread(task, "LiveSubAudioTranslation").apply { isDaemon = true } }
+        ArrayBlockingQueue(1),
+        { task -> Thread(task, "LiveSubAudioTranslation").apply { isDaemon = true } },
+        { task, executor ->
+            val oldest = executor.queue.poll()
+            if (oldest is PendingAudioRequest) oldest.reportDropped()
+            if (!executor.isShutdown) executor.execute(task)
+        }
     )
 
     fun translate(
@@ -28,7 +43,13 @@ object AudioChunkTranslationClient {
         recentContext: List<String>,
         callback: (Result<String>) -> Unit
     ) {
-        requests.execute {
+        requests.execute(PendingAudioRequest(
+            onDropped = {
+                callback(Result.failure(IllegalStateException(
+                    "Audio processing is overloaded; an older audio segment was skipped to reduce subtitle delay."
+                )))
+            },
+            work = {
             var connection: HttpURLConnection? = null
             try {
                 val base = endpoint.trim().trimEnd('/')
@@ -68,6 +89,6 @@ object AudioChunkTranslationClient {
             } finally {
                 connection?.disconnect()
             }
-        }
+        }))
     }
 }
