@@ -139,7 +139,7 @@ class MainActivity : Activity() {
             root.addView(it, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin=dp(8) })
         }
         root.addView(text("Video-app audio mode needs Android 13 or newer and your approval of the screen/audio capture prompt. Some apps block capture, so it may not work with every video.", 13f, 0xFFD5DEEA.toInt()))
-        root.addView(text("Microphone mode listens through the phone microphone. Video-app mode uses Android playback capture where allowed. Speech recognition depends on the speech service installed on your phone; translation models may need downloading.", 12f, 0xFFFFD18A.toInt()))
+        root.addView(text("Microphone mode listens through the phone microphone. Video-app mode uses Android playback capture where allowed. Video audio mode sends audio chunks to your configured online AI server. Some apps block playback capture, so audio may not be available from every app.", 12f, 0xFFFFD18A.toInt()))
         setContentView(ScrollView(this).apply { addView(root) })
     }
 
@@ -211,7 +211,7 @@ class MainActivity : Activity() {
     private fun confirmOnlineTranslation(onContinue: () -> Unit) {
         AlertDialog.Builder(this)
             .setTitle("Allow online AI translation?")
-            .setMessage("Recognized subtitle text will be sent over HTTPS to your configured LiveSub server, which forwards it to Google Gemini for translation. Do not use this with private or sensitive conversations.")
+            .setMessage("Video audio will be sent in short chunks over HTTPS to your configured LiveSub server and processed by Google Gemini to create translated subtitles. Do not use this with private or sensitive conversations.")
             .setPositiveButton("Allow and continue") { _, _ ->
                 onlineTranslationAllowed = true
                 onContinue()
