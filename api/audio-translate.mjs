@@ -47,25 +47,34 @@ export default async function handler(req,res) {
   const wav=wavFromPcm(pcm);
   const context=Array.isArray(input.recent_context)?input.recent_context.slice(-3).map(x=>String(x).slice(0,240)):[];
   const prompt="You are the speech recognition and subtitle translation engine for LiveSub. Listen to the attached audio. Detect the spoken language automatically"+(source!=="auto"?" (expected source language: "+languageName(source)+")":"")+". Translate every clearly audible spoken phrase into "+languageName(target)+". Return only the translated subtitle text, preserving meaning, names, and tone. Do not summarize, explain, add speaker labels, or invent words. If there is no intelligible speech, return exactly [NO_SPEECH]. If a phrase is cut off at the end, translate only the audible part naturally. Recent subtitle context (for continuity, do not repeat it): "+JSON.stringify(context);
-  const model=process.env.GEMINI_AUDIO_MODEL||"gemini-3.5-flash-lite";
+  const models=[...new Set([process.env.GEMINI_AUDIO_MODEL||"gemini-3.5-flash-lite","gemini-3.1-flash-lite"])];
   let response;
-  try {
-    response=await fetch("https://generativelanguage.googleapis.com/v1beta/models/"+model+":generateContent",{
-      method:"POST",
-      headers:{"content-type":"application/json","x-goog-api-key":key},
-      body:JSON.stringify({
-        contents:[{role:"user",parts:[
-          {text:prompt},
-          {inline_data:{mime_type:"audio/wav",data:wav.toString("base64")}}
-        ]}],
-        generationConfig:{temperature:0.1,maxOutputTokens:512}
-      }),
-      signal:AbortSignal.timeout(25000)
-    });
-  } catch { return res.status(504).json({detail:"Gemini audio request timed out or could not connect"}); }
-  if(!response.ok) {
-    const detail=await response.text().catch(()=>"");
-    return res.status(response.status===429?429:502).json({detail:response.status===429?"Gemini free-tier audio quota/rate limit reached":"Gemini audio request failed (HTTP "+response.status+"): "+detail.slice(0,180)});
+  let model=models[0];
+  for(let i=0;i<models.length;i++) {
+    model=models[i];
+    try {
+      response=await fetch("https://generativelanguage.googleapis.com/v1beta/models/"+model+":generateContent",{
+        method:"POST",
+        headers:{"content-type":"application/json","x-goog-api-key":key},
+        body:JSON.stringify({
+          contents:[{role:"user",parts:[
+            {text:prompt},
+            {inline_data:{mime_type:"audio/wav",data:wav.toString("base64")}}
+          ]}],
+          generationConfig:{temperature:0.1,maxOutputTokens:512}
+        }),
+        signal:AbortSignal.timeout(18000)
+      });
+    } catch {
+      if(i<models.length-1) continue;
+      return res.status(504).json({detail:"Gemini audio request timed out or could not connect"});
+    }
+    if(response.ok || (response.status!==429 && response.status!==503) || i===models.length-1) break;
+  }
+  if(!response || !response.ok) {
+    const status=response?.status||502;
+    const detail=await response?.text().catch(()=>"")||"";
+    return res.status(status===429?429:502).json({detail:status===429?"Gemini audio quota/rate limit reached on available models":status===503?"Gemini audio models are temporarily overloaded":"Gemini audio request failed (HTTP "+status+"): "+detail.slice(0,180)});
   }
   const data=await response.json().catch(()=>({}));
   const translated=(data?.candidates?.[0]?.content?.parts||[]).map(p=>p.text||"").join("").trim();
