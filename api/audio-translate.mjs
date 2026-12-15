@@ -1,5 +1,18 @@
 import {authorized,json} from "./_shared.mjs";
 
+const LANGUAGES = {
+  af:"Afrikaans", ar:"Arabic", bn:"Bengali", my:"Burmese", zh:"Chinese", nl:"Dutch", en:"English",
+  fr:"French", de:"German", gu:"Gujarati", hi:"Hindi", id:"Indonesian", it:"Italian", ja:"Japanese",
+  jv:"Javanese", kn:"Kannada", ko:"Korean", ms:"Malay", ml:"Malayalam", mr:"Marathi", ne:"Nepali",
+  fa:"Persian", pl:"Polish", pt:"Portuguese", pa:"Punjabi", ru:"Russian", si:"Sinhala", es:"Spanish",
+  sw:"Swahili", ta:"Tamil", te:"Telugu", th:"Thai", tr:"Turkish", uk:"Ukrainian", ur:"Urdu",
+  vi:"Vietnamese", yo:"Yoruba", zu:"Zulu"
+};
+function languageName(code) {
+  const short=String(code||"").trim().toLowerCase().replaceAll("_","-").split("-",1)[0];
+  return LANGUAGES[short]||short||"the selected language";
+}
+
 function wavFromPcm(pcm) {
   const header=Buffer.alloc(44);
   const byteRate=16000*1*2;
@@ -33,7 +46,7 @@ export default async function handler(req,res) {
     return res.status(422).json({detail:"Audio chunk must be 0.5 to 28 seconds of 16 kHz mono PCM"});
   const wav=wavFromPcm(pcm);
   const context=Array.isArray(input.recent_context)?input.recent_context.slice(-3).map(x=>String(x).slice(0,240)):[];
-  const prompt="You are the speech recognition and subtitle translation engine for LiveSub. Listen to the attached audio. Detect the spoken language automatically"+(source!=="auto"?" (expected source language: "+source+")":"")+". Translate every clearly audible spoken phrase into "+target+". Return only the translated subtitle text, preserving meaning, names, and tone. Do not summarize, explain, add speaker labels, or invent words. If there is no intelligible speech, return exactly [NO_SPEECH]. If a phrase is cut off at the end, translate only the audible part naturally. Recent subtitle context (for continuity, do not repeat it): "+JSON.stringify(context);
+  const prompt="You are the speech recognition and subtitle translation engine for LiveSub. Listen to the attached audio. Detect the spoken language automatically"+(source!=="auto"?" (expected source language: "+languageName(source)+")":"")+". Translate every clearly audible spoken phrase into "+languageName(target)+". Return only the translated subtitle text, preserving meaning, names, and tone. Do not summarize, explain, add speaker labels, or invent words. If there is no intelligible speech, return exactly [NO_SPEECH]. If a phrase is cut off at the end, translate only the audible part naturally. Recent subtitle context (for continuity, do not repeat it): "+JSON.stringify(context);
   const model=process.env.GEMINI_AUDIO_MODEL||"gemini-2.5-flash-lite";
   let response;
   try {
