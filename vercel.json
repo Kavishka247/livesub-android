@@ -1,6 +1,16 @@
 {
   "rewrites": [
-    { "source": "/health", "destination": "/api/health" },
-    { "source": "/translate", "destination": "/api/translate" }
+    {
+      "source": "/health",
+      "destination": "/api/health"
+    },
+    {
+      "source": "/translate",
+      "destination": "/api/translate"
+    },
+    {
+      "source": "/audio-translate",
+      "destination": "/api/audio-translate"
+    }
   ]
 }
