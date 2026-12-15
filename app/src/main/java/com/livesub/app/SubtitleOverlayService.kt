@@ -558,12 +558,16 @@ class SubtitleOverlayService : Service() {
                 contextMemory.recentSourceDialogue()
             ) { result ->
                 mainHandler.post {
-                    if (requestId != translationRequestId) return@post
                     result.onSuccess { translated ->
+                        // Server requests are serialized in speech order; display every
+                        // completed cue instead of hiding earlier sentences when a newer
+                        // speech callback increments translationRequestId.
                         contextMemory.remember(phrase, translated)
                         showText(SubtitleContextMemory.formatForOverlay(translated))
                     }.onFailure {
-                        translateWithOnDeviceModel(phrase, sourceTag, requestId)
+                        if (requestId == translationRequestId) {
+                            translateWithOnDeviceModel(phrase, sourceTag, requestId)
+                        }
                     }
                 }
             }
