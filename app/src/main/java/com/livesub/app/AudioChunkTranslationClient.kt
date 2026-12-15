@@ -7,16 +7,19 @@ import java.net.HttpURLConnection
 import java.net.URI
 import java.net.URL
 import java.nio.charset.StandardCharsets
-import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.ArrayBlockingQueue
 import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
 
 /** Sends short 16 kHz mono PCM chunks to the LiveSub Gemini audio endpoint. */
 object AudioChunkTranslationClient {
+    // Bound pending audio: an unbounded queue causes subtitles to drift behind playback.
+    // When overloaded, discard the oldest waiting chunk and prioritize current audio.
     private val requests = ThreadPoolExecutor(
         1, 1, 0L, TimeUnit.MILLISECONDS,
-        LinkedBlockingQueue(),
-        { task -> Thread(task, "LiveSubAudioTranslation").apply { isDaemon = true } }
+        ArrayBlockingQueue(1),
+        { task -> Thread(task, "LiveSubAudioTranslation").apply { isDaemon = true } },
+        ThreadPoolExecutor.DiscardOldestPolicy()
     )
 
     fun translate(
