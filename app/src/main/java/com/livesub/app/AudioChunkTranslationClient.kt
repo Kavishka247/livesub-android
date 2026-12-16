@@ -33,11 +33,11 @@ object AudioChunkTranslationClient {
         }
     )
 
-    fun transcribe(
+    fun translateAudio(
         endpoint: String,
         apiKey: String,
         pcm: ByteArray,
-        sourceLanguage: String,
+        targetLanguage: String,
         recentContext: List<String>,
         callback: (Result<String>) -> Unit
     ) {
@@ -58,10 +58,10 @@ object AudioChunkTranslationClient {
                     }
                     val body = JSONObject().apply {
                         put("audio_base64", Base64.encodeToString(pcm, Base64.NO_WRAP))
-                        put("source_language", sourceLanguage.substringBefore("-"))
+                        put("target_language", targetLanguage.substringBefore("-"))
                         put("recent_context", JSONArray(recentContext.takeLast(3)))
                     }.toString()
-                    connection = (URL("$base/transcribe").openConnection() as HttpURLConnection).apply {
+                    connection = (URL("$base/audio-translate").openConnection() as HttpURLConnection).apply {
                         requestMethod = "POST"
                         connectTimeout = 6000
                         readTimeout = 30000
@@ -79,7 +79,7 @@ object AudioChunkTranslationClient {
                         catch (_: Exception) { "" }
                         error(if (detail.isNotBlank()) detail else "LiveSub speech server returned HTTP $status")
                     }
-                    val recognized = JSONObject(response).optString("recognized_text").trim()
+                    val recognized = JSONObject(response).optString("translated_text").trim()
                     callback(Result.success(recognized))
                 } catch (error: Exception) {
                     callback(Result.failure(error))

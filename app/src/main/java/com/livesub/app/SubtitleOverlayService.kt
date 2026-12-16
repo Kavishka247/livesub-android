@@ -318,7 +318,7 @@ class SubtitleOverlayService : Service() {
                 throw IllegalStateException("Android did not start playback audio capture")
             playbackCaptureActive = true
             val preferences = getSharedPreferences("livesub_settings", MODE_PRIVATE)
-            val endpoint = preferences.getString("translation_endpoint", "").orEmpty().trim().let { saved -> if (saved.isBlank() || saved.contains("livesub-translation.vercel.app")) BuildConfig.LIVESUB_API_URL else saved }
+            val endpoint = preferences.getString("translation_endpoint", "").orEmpty().trim().let { saved -> if (saved.isBlank() || saved.contains("livesub-translation.vercel.app") || saved.contains("livesub-translation.kavishkaakalanka274.workers.dev")) BuildConfig.LIVESUB_API_URL else saved }
             val apiKey = preferences.getString("translation_api_key", "").orEmpty()
             if (endpoint.isBlank() || apiKey.isBlank())
                 throw IllegalStateException("Connect the LiveSub server and save its API key first.")
@@ -354,17 +354,17 @@ class SubtitleOverlayService : Service() {
                                     }
                                     val averageEnergy = if (samples > 0) energy / samples else 0L
                                     if (averageEnergy >= 180L) {
-                                        AudioChunkTranslationClient.transcribe(
-                                            endpoint, apiKey, audioChunk, sourceLocale,
+                                        AudioChunkTranslationClient.translateAudio(
+                                            endpoint, apiKey, audioChunk, targetLocale,
                                             contextMemory.recentSourceDialogue()
                                         ) { result ->
                                             mainHandler.post {
-                                                result.onSuccess { transcript ->
-                                                    if (transcript.isNotBlank()) {
-                                                        translatePlaybackTranscript(transcript, endpoint, apiKey)
+                                                result.onSuccess { translated ->
+                                                    if (translated.isNotBlank()) {
+                                                        showText(SubtitleContextMemory.formatForOverlay(translated))
                                                     }
                                                 }.onFailure { error ->
-                                                    showText("LiveSub speech recognition: ${error.message ?: "request failed"}")
+                                                    showText("LiveSub audio translation: ${error.message ?: "request failed"}")
                                                 }
                                             }
                                         }
@@ -589,7 +589,7 @@ class SubtitleOverlayService : Service() {
     private fun translateRecognizedPhrase(phrase: String, sourceTag: String) {
         val requestId = ++translationRequestId
         val preferences = getSharedPreferences("livesub_settings", MODE_PRIVATE)
-        val endpoint = preferences.getString("translation_endpoint", "").orEmpty().trim().let { saved -> if (saved.isBlank() || saved.contains("livesub-translation.vercel.app")) BuildConfig.LIVESUB_API_URL else saved }
+        val endpoint = preferences.getString("translation_endpoint", "").orEmpty().trim().let { saved -> if (saved.isBlank() || saved.contains("livesub-translation.vercel.app") || saved.contains("livesub-translation.kavishkaakalanka274.workers.dev")) BuildConfig.LIVESUB_API_URL else saved }
         val apiKey = preferences.getString("translation_api_key", "").orEmpty()
         if (endpoint.isNotEmpty() && apiKey.isNotBlank()) {
             showText("Translating with LiveSub AI…")

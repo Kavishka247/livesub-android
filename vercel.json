@@ -11,6 +11,10 @@
     {
       "source": "/audio-translate",
       "destination": "/api/audio-translate"
+    },
+    {
+      "source": "/transcribe",
+      "destination": "/api/transcribe"
     }
   ]
 }

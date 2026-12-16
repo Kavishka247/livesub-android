@@ -169,7 +169,7 @@ class MainActivity : Activity() {
             setSingleLine(true)
             hint = "https://your-private-server.example"
             inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_URI
-            setText(settings.getString("translation_endpoint", "").orEmpty().let { saved -> if (saved.isBlank() || saved.contains("livesub-translation.vercel.app")) BuildConfig.LIVESUB_API_URL else saved })
+            setText(settings.getString("translation_endpoint", "").orEmpty().let { saved -> if (saved.isBlank() || saved.contains("livesub-translation.vercel.app") || saved.contains("livesub-translation.kavishkaakalanka274.workers.dev")) BuildConfig.LIVESUB_API_URL else saved })
         }
         val keyField = EditText(this).apply {
             setSingleLine(true)
