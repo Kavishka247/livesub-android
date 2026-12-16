@@ -21,10 +21,11 @@ object AudioChunkTranslationClient {
         fun reportDropped() = onDropped()
     }
 
-    // A bounded queue prevents subtitles from drifting many seconds behind playback.
+    // Keep a larger ordered backlog so brief Gemini latency spikes do not discard dialogue.
+    // A single worker preserves subtitle order; the bounded queue limits memory use.
     private val requests = ThreadPoolExecutor(
         1, 1, 0L, TimeUnit.MILLISECONDS,
-        ArrayBlockingQueue(1),
+        ArrayBlockingQueue(12),
         { task -> Thread(task, "LiveSubAudioSubtitle").apply { isDaemon = true } },
         { task, executor ->
             val oldest = executor.queue.poll()
