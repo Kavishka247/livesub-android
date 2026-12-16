@@ -325,8 +325,8 @@ class SubtitleOverlayService : Service() {
 
             playbackThread = Thread({
                 val readBuffer = ByteArray(4096)
-                // Five-second chunks give Gemini more complete phrases and reduce request overhead.
-                val chunkSize = SAMPLE_RATE * 2 * 5
+                // Four-second chunks reduce first-subtitle latency while retaining enough speech context.
+                val chunkSize = SAMPLE_RATE * 2 * 4
                 val chunk = ByteArray(chunkSize)
                 var filled = 0
                 try {
@@ -342,7 +342,7 @@ class SubtitleOverlayService : Service() {
                                 offset += copy
                                 if (filled == chunkSize) {
                                     val audioChunk = chunk.copyOf()
-                                    // Skip near-silence so empty intervals do not consume free API quota.
+                                    // Skip near-silence while retaining quieter dialogue at normal playback volume.
                                     var energy = 0L
                                     var samples = 0
                                     var i = 0
@@ -353,7 +353,7 @@ class SubtitleOverlayService : Service() {
                                         i += 2
                                     }
                                     val averageEnergy = if (samples > 0) energy / samples else 0L
-                                    if (averageEnergy >= 180L) {
+                                    if (averageEnergy >= 100L) {
                                         AudioChunkTranslationClient.translateAudio(
                                             endpoint, apiKey, audioChunk, targetLocale,
                                             { contextMemory.recentTranslatedDialogue() }
