@@ -354,17 +354,17 @@ class SubtitleOverlayService : Service() {
                                     }
                                     val averageEnergy = if (samples > 0) energy / samples else 0L
                                     if (averageEnergy >= 180L) {
-                                        AudioChunkTranslationClient.transcribe(
-                                            endpoint, apiKey, audioChunk, sourceLocale,
+                                        AudioChunkTranslationClient.translateAudio(
+                                            endpoint, apiKey, audioChunk, targetLocale,
                                             contextMemory.recentSourceDialogue()
                                         ) { result ->
                                             mainHandler.post {
-                                                result.onSuccess { transcript ->
-                                                    if (transcript.isNotBlank()) {
-                                                        translatePlaybackTranscript(transcript, endpoint, apiKey)
+                                                result.onSuccess { translated ->
+                                                    if (translated.isNotBlank()) {
+                                                        showText(SubtitleContextMemory.formatForOverlay(translated))
                                                     }
                                                 }.onFailure { error ->
-                                                    showText("LiveSub speech recognition: ${error.message ?: "request failed"}")
+                                                    showText("LiveSub audio translation: ${error.message ?: "request failed"}")
                                                 }
                                             }
                                         }
