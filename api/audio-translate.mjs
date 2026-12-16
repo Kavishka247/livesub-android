@@ -61,7 +61,7 @@ export default async function handler(req,res) {
             {text:prompt},
             {inline_data:{mime_type:"audio/wav",data:wav.toString("base64")}}
           ]}],
-          generationConfig:{temperature:0.1,maxOutputTokens:512}
+          generationConfig:{temperature:0.1,maxOutputTokens:256}
         }),
         signal:AbortSignal.timeout(18000)
       });
