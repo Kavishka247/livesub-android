@@ -47,7 +47,7 @@ export default async function handler(req,res) {
   const wav=wavFromPcm(pcm);
   const context=Array.isArray(input.recent_context)?input.recent_context.slice(-3).map(x=>String(x).slice(0,240)):[];
   const prompt="You are a professional film subtitle translator. Listen to the complete audio segment and translate all intelligible dialogue into "+languageName(target)+". Detect the spoken language automatically"+(source!=="auto"?" (expected source language: "+languageName(source)+")":"")+". Preserve the actual meaning, character intent, emotion, register, idioms, humor, names and continuity with the recent context. Write natural, concise subtitles that sound like dialogue written by a skilled human subtitle translator, not word-for-word machine output. Keep each sentence complete where possible; do not omit quiet or short replies. Do not summarize, explain, add speaker labels, or invent dialogue. Return only the translated subtitle text. If there is no intelligible speech, return exactly [NO_SPEECH]. Recent subtitle context (for continuity only; do not repeat it): "+JSON.stringify(context);
-  const models=[...new Set([process.env.GEMINI_AUDIO_MODEL||"gemini-2.5-flash","gemini-2.5-flash-lite"])];
+  const models=[...new Set([process.env.GEMINI_AUDIO_MODEL||"gemini-3.8-flash","gemini-3.5-flash"])];
   let response;
   let model=models[0];
   for(let i=0;i<models.length;i++) {
@@ -69,7 +69,9 @@ export default async function handler(req,res) {
       if(i<models.length-1) continue;
       return res.status(504).json({detail:"Gemini audio request timed out or could not connect"});
     }
-    if(response.ok || (response.status!==429 && response.status!==503) || i===models.length-1) break;
+    // Try the next supported audio model when this model is retired, unavailable,
+    // rate-limited, or temporarily overloaded.
+    if(response.ok || ![404,429,503].includes(response.status) || i===models.length-1) break;
   }
   if(!response || !response.ok) {
     const status=response?.status||502;
