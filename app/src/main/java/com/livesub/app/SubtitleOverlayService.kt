@@ -342,33 +342,22 @@ class SubtitleOverlayService : Service() {
                                 offset += copy
                                 if (filled == chunkSize) {
                                     val audioChunk = chunk.copyOf()
-                                    // Skip near-silence while retaining quieter dialogue at normal playback volume.
-                                    var energy = 0L
-                                    var samples = 0
-                                    var i = 0
-                                    while (i + 1 < audioChunk.size) {
-                                        val sample = ((audioChunk[i + 1].toInt() shl 8) or (audioChunk[i].toInt() and 0xff)).toShort().toInt()
-                                        energy += kotlin.math.abs(sample).toLong()
-                                        samples++
-                                        i += 2
-                                    }
-                                    val averageEnergy = if (samples > 0) energy / samples else 0L
-                                    if (averageEnergy >= 100L) {
-                                        AudioChunkTranslationClient.translateAudio(
-                                            endpoint, apiKey, audioChunk, targetLocale,
-                                            { contextMemory.recentTranslatedDialogue() }
-                                        ) { result ->
-                                            result.onSuccess { translated ->
-                                                if (translated.isNotBlank()) {
-                                                    contextMemory.remember(translated, translated)
-                                                    mainHandler.post {
-                                                        showText(SubtitleContextMemory.formatForOverlay(translated))
-                                                    }
-                                                }
-                                            }.onFailure { error ->
+                                    // Do not discard quiet dialogue: send every captured chunk.
+                                    // The server returns an empty subtitle for genuine silence.
+                                    AudioChunkTranslationClient.translateAudio(
+                                        endpoint, apiKey, audioChunk, targetLocale,
+                                        { contextMemory.recentTranslatedDialogue() }
+                                    ) { result ->
+                                        result.onSuccess { translated ->
+                                            if (translated.isNotBlank()) {
+                                                contextMemory.remember(translated, translated)
                                                 mainHandler.post {
-                                                    showText("LiveSub audio translation: ${error.message ?: "request failed"}")
+                                                    showText(SubtitleContextMemory.formatForOverlay(translated))
                                                 }
+                                            }
+                                        }.onFailure { error ->
+                                            mainHandler.post {
+                                                showText("LiveSub audio translation: ${error.message ?: "request failed"}")
                                             }
                                         }
                                     }
