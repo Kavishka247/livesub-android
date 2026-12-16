@@ -11,7 +11,7 @@ import java.util.concurrent.ArrayBlockingQueue
 import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
 
-/** Sends short 16 kHz mono PCM chunks to the LiveSub Whisper speech recognizer. */
+/** Sends short 16 kHz mono PCM chunks to Vercel for direct translated subtitle generation. */
 object AudioChunkTranslationClient {
     private class PendingAudioRequest(
         private val onDropped: () -> Unit,
@@ -25,7 +25,7 @@ object AudioChunkTranslationClient {
     private val requests = ThreadPoolExecutor(
         1, 1, 0L, TimeUnit.MILLISECONDS,
         ArrayBlockingQueue(1),
-        { task -> Thread(task, "LiveSubWhisperASR").apply { isDaemon = true } },
+        { task -> Thread(task, "LiveSubAudioSubtitle").apply { isDaemon = true } },
         { task, executor ->
             val oldest = executor.queue.poll()
             if (oldest is PendingAudioRequest) oldest.reportDropped()
@@ -38,7 +38,7 @@ object AudioChunkTranslationClient {
         apiKey: String,
         pcm: ByteArray,
         targetLanguage: String,
-        recentContext: List<String>,
+        recentContextProvider: () -> List<String>,
         callback: (Result<String>) -> Unit
     ) {
         requests.execute(PendingAudioRequest(
@@ -59,7 +59,7 @@ object AudioChunkTranslationClient {
                     val body = JSONObject().apply {
                         put("audio_base64", Base64.encodeToString(pcm, Base64.NO_WRAP))
                         put("target_language", targetLanguage.substringBefore("-"))
-                        put("recent_context", JSONArray(recentContext.takeLast(3)))
+                        put("recent_context", JSONArray(recentContextProvider().takeLast(3)))
                     }.toString()
                     connection = (URL("$base/audio-translate").openConnection() as HttpURLConnection).apply {
                         requestMethod = "POST"
