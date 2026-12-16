@@ -11,10 +11,8 @@ import java.util.concurrent.ArrayBlockingQueue
 import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
 
-/** Sends short 16 kHz mono PCM chunks to the LiveSub Gemini audio endpoint. */
+/** Sends short 16 kHz mono PCM chunks to the LiveSub Whisper speech recognizer. */
 object AudioChunkTranslationClient {
-    // Bound pending audio: an unbounded queue causes subtitles to drift behind playback.
-    // When overloaded, discard the oldest waiting chunk and prioritize current audio.
     private class PendingAudioRequest(
         private val onDropped: () -> Unit,
         private val work: () -> Unit
@@ -23,10 +21,11 @@ object AudioChunkTranslationClient {
         fun reportDropped() = onDropped()
     }
 
+    // A bounded queue prevents subtitles from drifting many seconds behind playback.
     private val requests = ThreadPoolExecutor(
         1, 1, 0L, TimeUnit.MILLISECONDS,
         ArrayBlockingQueue(1),
-        { task -> Thread(task, "LiveSubAudioTranslation").apply { isDaemon = true } },
+        { task -> Thread(task, "LiveSubWhisperASR").apply { isDaemon = true } },
         { task, executor ->
             val oldest = executor.queue.poll()
             if (oldest is PendingAudioRequest) oldest.reportDropped()
@@ -34,11 +33,10 @@ object AudioChunkTranslationClient {
         }
     )
 
-    fun translate(
+    fun transcribe(
         endpoint: String,
         apiKey: String,
         pcm: ByteArray,
-        targetLanguage: String,
         sourceLanguage: String,
         recentContext: List<String>,
         callback: (Result<String>) -> Unit
@@ -46,49 +44,49 @@ object AudioChunkTranslationClient {
         requests.execute(PendingAudioRequest(
             onDropped = {
                 callback(Result.failure(IllegalStateException(
-                    "Audio processing is overloaded; an older audio segment was skipped to reduce subtitle delay."
+                    "Audio processing is overloaded; an older segment was skipped to reduce subtitle delay."
                 )))
             },
             work = {
-            var connection: HttpURLConnection? = null
-            try {
-                val base = endpoint.trim().trimEnd('/')
-                val uri = URI(base)
-                require(uri.scheme == "https" && uri.host != null && uri.userInfo == null &&
-                    uri.query == null && uri.fragment == null) {
-                    "Enter a valid HTTPS LiveSub server address"
+                var connection: HttpURLConnection? = null
+                try {
+                    val base = endpoint.trim().trimEnd('/')
+                    val uri = URI(base)
+                    require(uri.scheme == "https" && uri.host != null && uri.userInfo == null &&
+                        uri.query == null && uri.fragment == null) {
+                        "Enter a valid HTTPS LiveSub server address"
+                    }
+                    val body = JSONObject().apply {
+                        put("audio_base64", Base64.encodeToString(pcm, Base64.NO_WRAP))
+                        put("source_language", sourceLanguage.substringBefore("-"))
+                        put("recent_context", JSONArray(recentContext.takeLast(3)))
+                    }.toString()
+                    connection = (URL("$base/transcribe").openConnection() as HttpURLConnection).apply {
+                        requestMethod = "POST"
+                        connectTimeout = 6000
+                        readTimeout = 30000
+                        doOutput = true
+                        setRequestProperty("Content-Type", "application/json; charset=utf-8")
+                        setRequestProperty("Accept", "application/json")
+                        setRequestProperty("X-API-Key", apiKey)
+                    }
+                    connection.outputStream.use { it.write(body.toByteArray(StandardCharsets.UTF_8)) }
+                    val status = connection.responseCode
+                    val stream = if (status in 200..299) connection.inputStream else connection.errorStream
+                    val response = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
+                    if (status !in 200..299) {
+                        val detail = try { JSONObject(response).optString("detail").take(180) }
+                        catch (_: Exception) { "" }
+                        error(if (detail.isNotBlank()) detail else "LiveSub speech server returned HTTP $status")
+                    }
+                    val recognized = JSONObject(response).optString("recognized_text").trim()
+                    callback(Result.success(recognized))
+                } catch (error: Exception) {
+                    callback(Result.failure(error))
+                } finally {
+                    connection?.disconnect()
                 }
-                val body = JSONObject().apply {
-                    put("audio_base64", Base64.encodeToString(pcm, Base64.NO_WRAP))
-                    put("target_language", targetLanguage.substringBefore("-"))
-                    put("source_language", sourceLanguage.substringBefore("-"))
-                    put("recent_context", JSONArray(recentContext.takeLast(3)))
-                }.toString()
-                connection = (URL("$base/audio-translate").openConnection() as HttpURLConnection).apply {
-                    requestMethod = "POST"
-                    connectTimeout = 6000
-                    readTimeout = 35000
-                    doOutput = true
-                    setRequestProperty("Content-Type", "application/json; charset=utf-8")
-                    setRequestProperty("Accept", "application/json")
-                    setRequestProperty("X-API-Key", apiKey)
-                }
-                connection.outputStream.use { it.write(body.toByteArray(StandardCharsets.UTF_8)) }
-                val status = connection.responseCode
-                val stream = if (status in 200..299) connection.inputStream else connection.errorStream
-                val response = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
-                if (status !in 200..299) {
-                    val detail = try { JSONObject(response).optString("detail").take(180) }
-                    catch (_: Exception) { "" }
-                    error(if (detail.isNotBlank()) detail else "LiveSub audio server returned HTTP $status")
-                }
-                val translated = JSONObject(response).optString("translated_text").trim()
-                callback(Result.success(translated))
-            } catch (error: Exception) {
-                callback(Result.failure(error))
-            } finally {
-                connection?.disconnect()
             }
-        }))
+        ))
     }
 }
