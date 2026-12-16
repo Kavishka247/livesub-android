@@ -54,7 +54,14 @@ Build a multilingual evaluation set with permission-cleared sample speech/subtit
 
 ## Current implementation status
 
-The current Android app still uses Android speech recognition, ML Kit language identification/translation and an optional MyMemory online fallback. This is not yet the proposed contextual film-subtitle engine. The architecture above is a plan, not a claim that the new model has already been integrated or that a new APK is ready.
+A first two-stage playback pipeline is now implemented on the engineering branch:
+- Android captures short 16 kHz mono PCM playback chunks.
+- Cloudflare Workers AI Whisper large-v3-turbo transcribes each chunk.
+- Android ML Kit identifies the source language from the recognized text when automatic detection is selected.
+- Cloudflare Workers AI M2M100 translates the text into the selected target language.
+- The existing short-lived context memory is passed as a recognition hint and to the translation API.
+
+This is a meaningful replacement for the previous single-model audio-to-translation request, but it is still chunked batch processing rather than true continuous streaming. M2M100 is not context-aware film subtitle editing. The branch must pass CI, deploy, and be tested with real audio before it can be treated as usable. Do not describe it as film-level or production-ready yet.
 
 ## Next engineering milestones
 

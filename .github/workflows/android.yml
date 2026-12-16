@@ -23,6 +23,19 @@ jobs:
       - name: Run backend helper tests
         run: python -m unittest discover -s backend/tests -v
 
+  worker-build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Bundle Cloudflare Worker without deploying
+        working-directory: cloudflare-worker
+        run: npx --yes wrangler deploy --dry-run
+
   android-build:
     runs-on: ubuntu-latest
     needs: backend-tests
