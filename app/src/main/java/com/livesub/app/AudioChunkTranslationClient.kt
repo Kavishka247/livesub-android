@@ -7,7 +7,7 @@ import java.net.HttpURLConnection
 import java.net.URI
 import java.net.URL
 import java.nio.charset.StandardCharsets
-import java.util.concurrent.ArrayBlockingQueue
+import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
 import java.util.TreeMap
@@ -41,30 +41,14 @@ object AudioChunkTranslationClient {
         ready.forEach { it.callback(it.result) }
     }
 
-    private class PendingAudioRequest(
-        private val onDropped: () -> Unit,
-        private val work: () -> Unit
-    ) : Runnable {
-        override fun run() = work()
-        fun reportDropped() = onDropped()
-    }
-
-    // Two requests can overlap to keep up with speech during normal API latency.
-    // Results are released in original audio order, never in network-completion order.
-    // A short bounded queue prevents a long backlog from turning subtitles into minutes-old text.
+    // Two requests overlap to keep up with speech. The FIFO queue never discards
+    // captured dialogue when Gemini is temporarily slower than playback.
+    // Results are released in original audio order by deliverInOrder().
     private val requests = ThreadPoolExecutor(
         2, 2, 0L, TimeUnit.MILLISECONDS,
-        ArrayBlockingQueue(4),
+        LinkedBlockingQueue(),
         { task -> Thread(task, "LiveSubAudioSubtitle").apply { isDaemon = true } },
-        { task, executor ->
-            val oldest = executor.queue.poll()
-            if (oldest is PendingAudioRequest) oldest.reportDropped()
-            if (!executor.isShutdown && !executor.queue.offer(task) && task is PendingAudioRequest) {
-                task.reportDropped()
-            } else if (executor.isShutdown && task is PendingAudioRequest) {
-                task.reportDropped()
-            }
-        }
+        ThreadPoolExecutor.AbortPolicy()
     )
 
     fun translateAudio(
@@ -76,13 +60,7 @@ object AudioChunkTranslationClient {
         callback: (Result<String>) -> Unit
     ) {
         val sequence = synchronized(sequenceLock) { submittedSequence++ }
-        requests.execute(PendingAudioRequest(
-            onDropped = {
-                deliverInOrder(sequence, callback, Result.failure(IllegalStateException(
-                    "Audio processing is overloaded; a segment was skipped to prevent subtitles falling far behind."
-                )))
-            },
-            work = {
+        requests.execute {
                 var connection: HttpURLConnection? = null
                 try {
                     val base = endpoint.trim().trimEnd('/')
@@ -121,7 +99,6 @@ object AudioChunkTranslationClient {
                 } finally {
                     connection?.disconnect()
                 }
-            }
-        ))
+        }
     }
 }
