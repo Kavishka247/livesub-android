@@ -22,6 +22,18 @@ class SubtitleContextMemory(
     }
 
     @Synchronized
+    fun recentTranslatedDialogue(): List<String> {
+        val result = mutableListOf<String>()
+        var chars = 0
+        for (turn in turns.toList().asReversed()) {
+            if (chars + turn.translated.length > maxChars) break
+            result.add(turn.translated)
+            chars += turn.translated.length
+        }
+        return result.asReversed()
+    }
+
+    @Synchronized
     fun recentSourceDialogue(): List<String> {
         val result = mutableListOf<String>()
         var chars = 0
