@@ -354,18 +354,17 @@ class SubtitleOverlayService : Service() {
                                     }
                                     val averageEnergy = if (samples > 0) energy / samples else 0L
                                     if (averageEnergy >= 180L) {
-                                        AudioChunkTranslationClient.translate(
-                                            endpoint, apiKey, audioChunk, targetLocale, sourceLocale,
+                                        AudioChunkTranslationClient.transcribe(
+                                            endpoint, apiKey, audioChunk, sourceLocale,
                                             contextMemory.recentSourceDialogue()
                                         ) { result ->
                                             mainHandler.post {
-                                                result.onSuccess { translated ->
-                                                    if (translated.isNotBlank()) {
-                                                        contextMemory.remember("[audio segment]", translated)
-                                                        showText(translated)
+                                                result.onSuccess { transcript ->
+                                                    if (transcript.isNotBlank()) {
+                                                        translatePlaybackTranscript(transcript, endpoint, apiKey)
                                                     }
                                                 }.onFailure { error ->
-                                                    showText("LiveSub audio: ${error.message ?: "request failed"}")
+                                                    showText("LiveSub speech recognition: ${error.message ?: "request failed"}")
                                                 }
                                             }
                                         }
@@ -392,6 +391,57 @@ class SubtitleOverlayService : Service() {
             showText("Could not start internal audio: ${e.message ?: "unsupported device"}")
             stopPlaybackCapture()
             stopSelf()
+        }
+    }
+
+    // Playback audio now follows a two-stage pipeline: Whisper ASR, then
+    // multilingual text translation. Detect language from the recognized words.
+    private fun translatePlaybackTranscript(transcript: String, endpoint: String, apiKey: String) {
+        val scriptLanguage = detectIndicScriptLanguage(transcript)
+        val configuredLanguage = sourceLocale.takeIf { it.isNotBlank() && it != "auto" }
+        val knownLanguage = scriptLanguage ?: configuredLanguage
+        if (knownLanguage != null) {
+            translatePlaybackText(transcript, knownLanguage, endpoint, apiKey)
+            return
+        }
+
+        try {
+            if (languageIdentifier == null) languageIdentifier = LanguageIdentification.getClient()
+            languageIdentifier?.identifyLanguage(transcript)
+                ?.addOnSuccessListener { detected ->
+                    if (detected.isNullOrBlank() || detected == "und") {
+                        showText("Could not identify the spoken language in this audio segment.")
+                    } else {
+                        translatePlaybackText(transcript, detected, endpoint, apiKey)
+                    }
+                }
+                ?.addOnFailureListener {
+                    showText("Spoken-language detection failed for this audio segment.")
+                }
+        } catch (_: Exception) {
+            showText("Spoken-language detection is unavailable.")
+        }
+    }
+
+    private fun translatePlaybackText(transcript: String, sourceTag: String, endpoint: String, apiKey: String) {
+        SelfHostedTranslationClient.translate(
+            endpoint,
+            apiKey,
+            transcript,
+            targetLocale,
+            sourceTag,
+            contextMemory.recentSourceDialogue()
+        ) { translationResult ->
+            mainHandler.post {
+                translationResult.onSuccess { translated ->
+                    if (translated.isNotBlank()) {
+                        contextMemory.remember(transcript, translated)
+                        showText(SubtitleContextMemory.formatForOverlay(translated))
+                    }
+                }.onFailure { error ->
+                    showText("LiveSub translation: ${error.message ?: "request failed"}")
+                }
+            }
         }
     }
 
