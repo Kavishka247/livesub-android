@@ -356,14 +356,17 @@ class SubtitleOverlayService : Service() {
                                     if (averageEnergy >= 180L) {
                                         AudioChunkTranslationClient.translateAudio(
                                             endpoint, apiKey, audioChunk, targetLocale,
-                                            contextMemory.recentSourceDialogue()
+                                            { contextMemory.recentTranslatedDialogue() }
                                         ) { result ->
-                                            mainHandler.post {
-                                                result.onSuccess { translated ->
-                                                    if (translated.isNotBlank()) {
+                                            result.onSuccess { translated ->
+                                                if (translated.isNotBlank()) {
+                                                    contextMemory.remember(translated, translated)
+                                                    mainHandler.post {
                                                         showText(SubtitleContextMemory.formatForOverlay(translated))
                                                     }
-                                                }.onFailure { error ->
+                                                }
+                                            }.onFailure { error ->
+                                                mainHandler.post {
                                                     showText("LiveSub audio translation: ${error.message ?: "request failed"}")
                                                 }
                                             }
