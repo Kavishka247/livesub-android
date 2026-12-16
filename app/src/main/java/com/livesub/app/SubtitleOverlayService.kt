@@ -325,8 +325,8 @@ class SubtitleOverlayService : Service() {
 
             playbackThread = Thread({
                 val readBuffer = ByteArray(4096)
-                // Shorter chunks reduce the minimum wait before a subtitle request can start.
-                val chunkSize = SAMPLE_RATE * 2 * 3
+                // Five-second chunks give Gemini more complete phrases and reduce request overhead.
+                val chunkSize = SAMPLE_RATE * 2 * 5
                 val chunk = ByteArray(chunkSize)
                 var filled = 0
                 try {
