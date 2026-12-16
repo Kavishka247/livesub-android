@@ -10,9 +10,37 @@ import java.nio.charset.StandardCharsets
 import java.util.concurrent.ArrayBlockingQueue
 import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
+import java.util.TreeMap
 
 /** Sends short 16 kHz mono PCM chunks to Vercel for direct translated subtitle generation. */
 object AudioChunkTranslationClient {
+    private data class Completion(
+        val callback: (Result<String>) -> Unit,
+        val result: Result<String>
+    )
+
+    private val sequenceLock = Any()
+    private var submittedSequence = 0L
+    private var nextDeliverySequence = 0L
+    private val completed = TreeMap<Long, Completion>()
+
+    private fun deliverInOrder(
+        sequence: Long,
+        callback: (Result<String>) -> Unit,
+        result: Result<String>
+    ) {
+        val ready = ArrayList<Completion>()
+        synchronized(sequenceLock) {
+            completed[sequence] = Completion(callback, result)
+            while (true) {
+                val item = completed.remove(nextDeliverySequence) ?: break
+                ready.add(item)
+                nextDeliverySequence++
+            }
+        }
+        ready.forEach { it.callback(it.result) }
+    }
+
     private class PendingAudioRequest(
         private val onDropped: () -> Unit,
         private val work: () -> Unit
@@ -21,16 +49,21 @@ object AudioChunkTranslationClient {
         fun reportDropped() = onDropped()
     }
 
-    // Keep a larger ordered backlog so brief Gemini latency spikes do not discard dialogue.
-    // A single worker preserves subtitle order; the bounded queue limits memory use.
+    // Two requests can overlap to keep up with speech during normal API latency.
+    // Results are released in original audio order, never in network-completion order.
+    // A short bounded queue prevents a long backlog from turning subtitles into minutes-old text.
     private val requests = ThreadPoolExecutor(
-        1, 1, 0L, TimeUnit.MILLISECONDS,
-        ArrayBlockingQueue(12),
+        2, 2, 0L, TimeUnit.MILLISECONDS,
+        ArrayBlockingQueue(4),
         { task -> Thread(task, "LiveSubAudioSubtitle").apply { isDaemon = true } },
         { task, executor ->
             val oldest = executor.queue.poll()
             if (oldest is PendingAudioRequest) oldest.reportDropped()
-            if (!executor.isShutdown) executor.execute(task)
+            if (!executor.isShutdown && !executor.queue.offer(task) && task is PendingAudioRequest) {
+                task.reportDropped()
+            } else if (executor.isShutdown && task is PendingAudioRequest) {
+                task.reportDropped()
+            }
         }
     )
 
@@ -42,10 +75,11 @@ object AudioChunkTranslationClient {
         recentContextProvider: () -> List<String>,
         callback: (Result<String>) -> Unit
     ) {
+        val sequence = synchronized(sequenceLock) { submittedSequence++ }
         requests.execute(PendingAudioRequest(
             onDropped = {
-                callback(Result.failure(IllegalStateException(
-                    "Audio processing is overloaded; an older segment was skipped to reduce subtitle delay."
+                deliverInOrder(sequence, callback, Result.failure(IllegalStateException(
+                    "Audio processing is overloaded; a segment was skipped to prevent subtitles falling far behind."
                 )))
             },
             work = {
@@ -81,9 +115,9 @@ object AudioChunkTranslationClient {
                         error(if (detail.isNotBlank()) detail else "LiveSub speech server returned HTTP $status")
                     }
                     val recognized = JSONObject(response).optString("translated_text").trim()
-                    callback(Result.success(recognized))
+                    deliverInOrder(sequence, callback, Result.success(recognized))
                 } catch (error: Exception) {
-                    callback(Result.failure(error))
+                    deliverInOrder(sequence, callback, Result.failure(error))
                 } finally {
                     connection?.disconnect()
                 }
