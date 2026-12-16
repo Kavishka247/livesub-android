@@ -325,7 +325,8 @@ class SubtitleOverlayService : Service() {
 
             playbackThread = Thread({
                 val readBuffer = ByteArray(4096)
-                val chunkSize = SAMPLE_RATE * 2 * 6
+                // Shorter chunks reduce the minimum wait before a subtitle request can start.
+                val chunkSize = SAMPLE_RATE * 2 * 3
                 val chunk = ByteArray(chunkSize)
                 var filled = 0
                 try {
