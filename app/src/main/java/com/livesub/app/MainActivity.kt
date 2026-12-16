@@ -169,7 +169,7 @@ class MainActivity : Activity() {
             setSingleLine(true)
             hint = "https://your-private-server.example"
             inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_URI
-            setText(settings.getString("translation_endpoint", "").orEmpty().ifBlank { BuildConfig.LIVESUB_API_URL })
+            setText(settings.getString("translation_endpoint", "").orEmpty().let { saved -> if (saved.isBlank() || saved.contains("livesub-translation.vercel.app")) BuildConfig.LIVESUB_API_URL else saved })
         }
         val keyField = EditText(this).apply {
             setSingleLine(true)
@@ -211,7 +211,7 @@ class MainActivity : Activity() {
     private fun confirmOnlineTranslation(onContinue: () -> Unit) {
         AlertDialog.Builder(this)
             .setTitle("Allow online AI translation?")
-            .setMessage("Video audio will be sent in short chunks over HTTPS to your configured LiveSub server and processed by Google Gemini to create translated subtitles. Do not use this with private or sensitive conversations.")
+            .setMessage("Video audio will be sent in short chunks over HTTPS to your configured LiveSub server for speech recognition and translation. Do not use this with private or sensitive conversations.")
             .setPositiveButton("Allow and continue") { _, _ ->
                 onlineTranslationAllowed = true
                 onContinue()
