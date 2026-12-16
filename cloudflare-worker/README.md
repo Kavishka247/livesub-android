@@ -1,54 +1,42 @@
-# LiveSub Cloudflare Worker (translation baseline)
+# LiveSub Cloudflare Worker — two-stage speech pipeline
 
-This Worker adapts LiveSub's existing HTTPS API to Cloudflare Workers AI.
-It uses Meta's hosted `@cf/meta/m2m100-1.2b` multilingual text-translation model.
+This Worker provides LiveSub's free-tier cloud inference path:
 
-## Important limitations
+1. **Speech recognition:** `@cf/openai/whisper-large-v3-turbo` transcribes each 16 kHz mono PCM playback chunk.
+2. **Language detection:** the Android app uses ML Kit Language ID on the recognized text when the source language is set to automatic.
+3. **Text translation:** `@cf/meta/m2m100-1.2b` translates the recognized text into the selected target language.
 
-- This translates recognized text only. It does not capture or recognize audio.
-- It is not film-grade/context-aware translation. `recent_context` and `glossary`
-  are accepted for API compatibility but are not used by this model adapter.
-- Cloudflare Workers Free currently includes 100,000 Worker requests/day.
-  Workers AI currently includes 10,000 Neurons/day on the Free plan. After the
-  daily AI allowance is exhausted, inference can stop until the reset. Limits and
-  pricing can change; check the linked official docs before use.
-- This is not unlimited lifetime hosting. It may be unsuitable for long films or
-  many users. Do not promise a public multi-user service from this prototype.
-- Cloudflare AI runs the model on Cloudflare infrastructure; it is not a model
-  hosted on the user's phone.
+The Worker wraps raw PCM in a WAV container before calling Whisper. Audio is sent only for the active subtitle session; this Worker does not intentionally store audio.
 
-## Account and secrets
+## API
 
-An eligible account holder must create/manage the Cloudflare account and complete
-any provider-required checks. Do not put card details, passwords, OTPs, API tokens,
-or the LiveSub secret in GitHub or chat.
+- `GET /health` — authenticated readiness check; reports both model IDs.
+- `POST /transcribe` — authenticated. Accepts `audio_base64` (raw 16 kHz mono PCM), optional `source_language`, and `recent_context`. Returns `recognized_text`.
+- `POST /translate` — authenticated. Accepts `text`, detected `source_language`, `target_language`, and `recent_context`. Returns `translated_text`.
 
-After the Worker is deployed, set a long random secret named `LIVESUB_API_KEY`
-using the provider's secret-management interface. Use the same secret in the
-LiveSub app's server settings. Do not commit the secret.
+## Limits and quality
+
+- Workers AI Free has a daily inference allowance (currently 10,000 Neurons/day); it is not unlimited. When exhausted, inference requests can fail until the daily reset. Check current provider limits and pricing before public release.
+- Whisper is a batch ASR model, not a true continuous WebSocket streaming recognizer. Current Android capture sends short chunks, so there can still be a few seconds of delay and chunk-boundary errors.
+- M2M100 is a multilingual translation model, not a dialogue-aware LLM or human subtitle editor. It does not guarantee film-level translation, preserve every idiom, or support every possible language pair equally.
+- Context is supplied as a Whisper recognition hint. The current M2M100 adapter does not yet perform context-aware subtitle rewriting.
+- Validate every intended source/target language pair, accents, fast dialogue, names, music, overlapping speakers, timing and omissions before claiming production quality.
+- Free-tier quota and model availability can change. Do not promise unlimited service or use this prototype as a guaranteed public multi-user backend.
+
+## Secrets
+
+Set a private secret named `LIVESUB_API_KEY` in Cloudflare and use the same value in LiveSub's server settings. Never commit or paste the key into chat, source files or APK build configuration.
 
 ## Deploy
 
-1. Create a Worker project in the Cloudflare dashboard, or use Wrangler from a
-   trusted development environment.
-2. Add an AI binding named `AI` to the Worker.
-3. Add the secret `LIVESUB_API_KEY`.
-4. Deploy the contents of this folder.
-5. Test `GET /health` and `POST /translate` over the deployed HTTPS URL.
-6. In LiveSub, set the server endpoint to the Worker base URL and enter the
-   matching private API key.
+The repository's GitHub Actions workflow deploys this folder to the Worker after changes reach `main`. It requires the GitHub repository secrets `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID` and `LIVESUB_API_KEY`.
 
-The repository includes `wrangler.toml` with the AI binding declaration.
+The Worker name is `livesub-translation`; the current default app URL is:
 
-## API contract
-
-- `GET /health` returns `ready: true` after authorization.
-- `POST /translate` accepts `text`, `source_language`, `target_language`,
-  `recent_context`, and `glossary`.
-- The response contains `translated_text`, matching the current Android client.
+`https://livesub-translation.kavishkaakalanka274.workers.dev`
 
 ## Official references
 
-- Workers AI model: https://developers.cloudflare.com/workers-ai/models/m2m100-1.2b/
+- Whisper model: https://developers.cloudflare.com/workers-ai/models/whisper-large-v3-turbo/
+- M2M100 model: https://developers.cloudflare.com/workers-ai/models/m2m100-1.2b/
 - Workers AI pricing: https://developers.cloudflare.com/workers-ai/platform/pricing/
-- Workers limits: https://developers.cloudflare.com/workers/platform/limits/
