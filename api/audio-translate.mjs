@@ -46,7 +46,7 @@ export default async function handler(req,res) {
     return res.status(422).json({detail:"Audio chunk must be 0.5 to 28 seconds of 16 kHz mono PCM"});
   const wav=wavFromPcm(pcm);
   const context=Array.isArray(input.recent_context)?input.recent_context.slice(-3).map(x=>String(x).slice(0,240)):[];
-  const prompt="You are a professional film subtitle translator. Listen to the complete audio segment and translate all intelligible dialogue into "+languageName(target)+". Detect the spoken language automatically"+(source!=="auto"?" (expected source language: "+languageName(source)+")":"")+". Preserve the actual meaning, character intent, emotion, register, idioms, humor, names and continuity with the recent context. Write natural, concise subtitles that sound like dialogue written by a skilled human subtitle translator, not word-for-word machine output. Keep each sentence complete where possible; do not omit quiet or short replies. Do not summarize, explain, add speaker labels, or invent dialogue. Return only the translated subtitle text. If there is no intelligible speech, return exactly [NO_SPEECH]. Recent subtitle context (for continuity only; do not repeat it): "+JSON.stringify(context);
+  const prompt="Act as an expert audiovisual subtitle translator. First carefully listen to the ENTIRE supplied audio, identify every intelligible spoken line and its language, then translate those lines into "+languageName(target)+". Detect the source language automatically"+(source!=="auto"?" (the expected source language is "+languageName(source)+")":"")+". ACCURACY RULES: translate the meaning of every audible dialogue turn, including brief replies, interruptions and quiet speech; never skip a line merely because it is short. Do not guess words masked by noise and do not invent speech. Preserve names, relationships, facts, intent, humor, idioms, emotion and character voice. SUBTITLE RULES: write fluent, natural, concise dialogue as a professional human film subtitler would; avoid literal word-for-word phrasing, awkward grammar and unnecessary repetition. Keep the original order of dialogue. Use sensible punctuation and separate distinct speaker turns with a new line, but do not add speaker labels, timestamps, explanations, summaries, sound descriptions or quotation marks unless spoken. If a sentence clearly continues across the segment, translate the audible part naturally without pretending the missing audio was heard. CONTEXT is only for names and continuity; never repeat previous subtitles. Return ONLY the translated subtitle lines. If the segment contains no intelligible speech, return exactly [NO_SPEECH]. Recent subtitle context: "+JSON.stringify(context);
   const models=[...new Set([process.env.GEMINI_AUDIO_MODEL||"gemini-3.8-flash","gemini-3.5-flash-lite"])];
   let response;
   let model=models[0];
@@ -61,7 +61,7 @@ export default async function handler(req,res) {
             {text:prompt},
             {inline_data:{mime_type:"audio/wav",data:wav.toString("base64")}}
           ]}],
-          generationConfig:{temperature:0.1,maxOutputTokens:256}
+          generationConfig:{temperature:0.15,maxOutputTokens:384}
         }),
         signal:AbortSignal.timeout(18000)
       });
