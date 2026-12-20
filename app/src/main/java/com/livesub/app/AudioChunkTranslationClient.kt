@@ -39,7 +39,10 @@ object AudioChunkTranslationClient {
 
     private val requests = ThreadPoolExecutor(
         2, 2, 0L, TimeUnit.MILLISECONDS,
-        LinkedBlockingQueue(),
+        // Bound pending work: if Gemini is slower than playback, an unbounded
+        // queue turns a live subtitle stream into subtitles for old audio.
+        // Two in-flight requests plus two waiting chunks cap stale backlog.
+        LinkedBlockingQueue<Runnable>(2),
         { task -> Thread(task, "LiveSubAudioSubtitle").apply { isDaemon = true } },
         ThreadPoolExecutor.AbortPolicy()
     )
