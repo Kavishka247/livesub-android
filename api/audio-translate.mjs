@@ -81,7 +81,7 @@ export default async function handler(req,res) {
     "If no intelligible speech is present, set speech_detected to false and use empty transcript and translated_text. If speech is present, set speech_detected true. If some speech is unclear, preserve the intelligible parts and do not fabricate the rest.",
     "Return a JSON object matching the response schema exactly. No markdown or extra commentary.",
     "Recent subtitle context: " + JSON.stringify(context)
-  ].join("\\n");
+  ].join("\n");
   // Prefer the current multimodal Flash model for audio understanding. Keep
   // Flash-Lite as a lower-latency fallback if the primary model is unavailable,
   // rate-limited, or returns no usable subtitle text. An explicit deployment
