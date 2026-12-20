@@ -52,53 +52,60 @@ class SubtitleContextMemory(
 
     companion object {
         fun formatForOverlay(value: String, maxLineChars: Int = 42): String {
-            val normalized = value.trim().replace(Regex("\\s+"), " ")
-            if (normalized.isEmpty() || maxLineChars < 1) return ""
+            if (maxLineChars < 1) return ""
+            val sourceLines = value.trim().replace("\\r\\n", "\\n").replace('\\r', '\\n')
+                .split('\\n')
+            val output = mutableListOf<String>()
 
-            // Line breaking supports both whitespace-delimited languages and
-            // scripts such as Chinese/Japanese that do not separate words.
-            val iterator = BreakIterator.getLineInstance(Locale.ROOT)
-            iterator.setText(normalized)
-            val lines = mutableListOf<String>()
-            var line = StringBuilder()
-            var start = iterator.first()
-            var next = iterator.next()
-            while (next != BreakIterator.DONE) {
-                val part = normalized.substring(start, next)
-                val candidate = line.toString() + part
-                if (line.isNotEmpty() && candidate.trimEnd().codePointCount(0, candidate.trimEnd().length) > maxLineChars) {
-                    lines.add(line.toString().trim())
-                    line = StringBuilder(part.trimStart())
-                } else {
-                    line.append(part)
-                }
-
-                // Split an unusually long unbroken token at Unicode character
-                // boundaries without breaking UTF-16 surrogate pairs.
-                if (line.codePointCount(0, line.length) > maxLineChars) {
-                    val characters = BreakIterator.getCharacterInstance(Locale.ROOT)
-                    characters.setText(line.toString())
-                    var charStart = characters.first()
-                    var charEnd = characters.next()
-                    var piece = StringBuilder()
-                    while (charEnd != BreakIterator.DONE) {
-                        val character = line.substring(charStart, charEnd)
-                        if (piece.codePointCount(0, piece.length) >= maxLineChars) {
-                            lines.add(piece.toString().trim())
-                            piece = StringBuilder()
-                        }
-                        piece.append(character)
-                        charStart = charEnd
-                        charEnd = characters.next()
+            // Keep line breaks deliberately chosen by the localization model.
+            // Wrap each authored line independently rather than flattening all
+            // whitespace, which used to erase film-style subtitle line breaks.
+            for (sourceLine in sourceLines) {
+                val normalized = sourceLine.trim().replace(Regex("\\s+"), " ")
+                if (normalized.isEmpty()) continue
+                val iterator = BreakIterator.getLineInstance(Locale.ROOT)
+                iterator.setText(normalized)
+                var line = StringBuilder()
+                var start = iterator.first()
+                var next = iterator.next()
+                while (next != BreakIterator.DONE) {
+                    val part = normalized.substring(start, next)
+                    val candidate = line.toString() + part
+                    if (line.isNotEmpty() &&
+                        candidate.trimEnd().codePointCount(0, candidate.trimEnd().length) > maxLineChars) {
+                        output.add(line.toString().trim())
+                        line = StringBuilder(part.trimStart())
+                    } else {
+                        line.append(part)
                     }
-                    line = piece
-                }
 
-                start = next
-                next = iterator.next()
+                    // Split an unusually long token at Unicode character
+                    // boundaries without breaking UTF-16 surrogate pairs.
+                    if (line.codePointCount(0, line.length) > maxLineChars) {
+                        val characters = BreakIterator.getCharacterInstance(Locale.ROOT)
+                        characters.setText(line.toString())
+                        var charStart = characters.first()
+                        var charEnd = characters.next()
+                        var piece = StringBuilder()
+                        while (charEnd != BreakIterator.DONE) {
+                            val character = line.substring(charStart, charEnd)
+                            if (piece.codePointCount(0, piece.length) >= maxLineChars) {
+                                output.add(piece.toString().trim())
+                                piece = StringBuilder()
+                            }
+                            piece.append(character)
+                            charStart = charEnd
+                            charEnd = characters.next()
+                        }
+                        line = piece
+                    }
+
+                    start = next
+                    next = iterator.next()
+                }
+                if (line.isNotEmpty()) output.add(line.toString().trim())
             }
-            if (line.isNotEmpty()) lines.add(line.toString().trim())
-            return lines.filter { it.isNotEmpty() }.joinToString("\n")
+            return output.filter { it.isNotEmpty() }.joinToString("\\n")
         }
     }
 }
