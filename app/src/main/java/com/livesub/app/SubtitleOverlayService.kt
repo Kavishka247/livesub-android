@@ -325,10 +325,10 @@ class SubtitleOverlayService : Service() {
 
             playbackThread = Thread({
                 val readBuffer = ByteArray(4096)
-                // Four-second windows with a half-second overlap help preserve words
+                // Three-second windows with a half-second overlap reduce first-cue delay while preserving words
                 // that cross a chunk boundary. The backend uses recent subtitle context
                 // to avoid repeating dialogue already displayed from the overlap.
-                val chunkSize = SAMPLE_RATE * 2 * 4
+                val chunkSize = SAMPLE_RATE * 2 * 3
                 val overlapBytes = SAMPLE_RATE // 0.5 seconds of 16-bit mono PCM
                 val chunk = ByteArray(chunkSize)
                 var filled = 0
