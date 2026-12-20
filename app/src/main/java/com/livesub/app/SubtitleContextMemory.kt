@@ -54,7 +54,7 @@ class SubtitleContextMemory(
         fun formatForOverlay(value: String, maxLineChars: Int = 42): String {
             if (maxLineChars < 1) return ""
             val sourceLines = value.trim().replace("\r\n", "\n").replace('\r', '\n')
-                .split('\\n')
+                .split('\n')
             val output = mutableListOf<String>()
 
             // Keep line breaks deliberately chosen by the localization model.
