@@ -1,0 +1,18 @@
+name: Translation backend syntax check
+
+on:
+  push:
+    branches: [multilingual-engine-plan]
+  pull_request:
+    branches: [main]
+
+jobs:
+  syntax:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Compile translation backend
+        run: python -m compileall -q backend/translation
