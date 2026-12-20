@@ -21,7 +21,7 @@ jobs:
         with:
           python-version: '3.11'
       - name: Check backend Python syntax
-        run: python -m py_compile backend/app.py backend/context_engine.py backend/subtitle_quality.py
+        run: python -m py_compile backend/app.py backend/context_engine.py backend/subtitle_quality.py backend/translation/app.py backend/whisper/app.py
       - name: Run backend helper tests
         run: python -m unittest discover -s backend/tests -v
 
