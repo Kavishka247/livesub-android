@@ -59,7 +59,7 @@ export default async function handler(req,res) {
         body:JSON.stringify({
           contents:[{role:"user",parts:[
             {text:prompt},
-            {inline_data:{mime_type:"audio/wav",data:wav.toString("base64")}}
+            {inlineData:{mimeType:"audio/wav",data:wav.toString("base64")}}
           ]}],
           generationConfig:{temperature:0.15,maxOutputTokens:384}
         }),
