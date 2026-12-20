@@ -359,11 +359,13 @@ class SubtitleOverlayService : Service() {
                                     // The server returns an empty subtitle for genuine silence.
                                     AudioChunkTranslationClient.translateAudio(
                                         endpoint, apiKey, audioChunk, targetLocale,
-                                        { contextMemory.recentTranslatedDialogue() }
+                                        { contextMemory.recentDialoguePairs() }
                                     ) { result ->
-                                        result.onSuccess { translated ->
+                                        result.onSuccess { subtitleResult ->
+                                            val translated = subtitleResult.translatedText
                                             if (translated.isNotBlank()) {
-                                                contextMemory.remember(translated, translated)
+                                                val sourceText = subtitleResult.transcript.ifBlank { translated }
+                                                contextMemory.remember(sourceText, translated)
                                                 mainHandler.post {
                                                     showText(SubtitleContextMemory.formatForOverlay(translated))
                                                 }
