@@ -1,18 +1,21 @@
-# Multi-architecture CPU image; intended for ARM64 Oracle Ampere A1 or x86_64.
+# CPU-only image for a privately managed Linux host.
+# This runs the actual self-hosted Whisper + MADLAD API, not the Gemini proxy.
 FROM python:3.11-slim
 
 ENV PYTHONUNBUFFERED=1 \
     PIP_NO_CACHE_DIR=1 \
     HF_HOME=/srv/model-cache \
-    LIVESUB_CPU_THREADS=2
+    TRANSFORMERS_CACHE=/srv/model-cache \
+    LIVESUB_ASR_CPU_THREADS=2
 
 WORKDIR /srv/livesub
 RUN apt-get update && apt-get install -y --no-install-recommends \
     libgomp1 ca-certificates && rm -rf /var/lib/apt/lists/*
 
-COPY requirements-free.txt ./requirements.txt
+RUN pip install --no-cache-dir --index-url https://download.pytorch.org/whl/cpu torch==2.6.0
+COPY requirements.txt ./requirements.txt
 RUN pip install --no-cache-dir -r requirements.txt
 
-COPY free_cpu_app.py ./app.py
+COPY app.py ./app.py
 EXPOSE 8000
 CMD ["uvicorn", "app:app", "--host", "0.0.0.0", "--port", "8000", "--workers", "1"]
