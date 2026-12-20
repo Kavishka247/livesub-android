@@ -71,16 +71,21 @@ export default async function handler(req,res) {
     return res.status(422).json({detail:"Audio chunk must be 0.5 to 28 seconds of 16 kHz mono PCM"});
   const wav=wavFromPcm(normalizePcm16(pcm));
   const context=Array.isArray(input.recent_context)?input.recent_context.slice(-3).map(x=>String(x).slice(0,240)):[];
+  const sourceHint = source && source.toLowerCase() !== "auto"
+    ? "The caller's source-language hint is " + languageName(source) + "; verify it against the audio and correct it if the speech clearly differs."
+    : "Detect the spoken source language from the audio; do not assume English.";
   const prompt = [
-    "You are the audio-language and subtitle department of a professional film localization studio.",
-    "Listen to the complete audio window before deciding what was said. This is a translation task, not a summary.",
-    "TASK 1 — RECOGNITION: identify the spoken language and transcribe only words that are actually audible. Recover short replies, names, numbers and quiet speech when intelligible. Do not invent words, fill gaps from assumptions, or treat background music/noise as dialogue.",
-    "TASK 2 — LOCALIZATION: translate the recognized dialogue into " + languageName(target) + ". Translate meaning and intent, not word-for-word structure. Use fluent, idiomatic, natural spoken language that a native subtitle editor would choose. Preserve the speaker's tone, emotion, humor, politeness, relationships, names, facts, tense, negation, numbers and point of view. Do not censor or embellish.",
-    "TASK 3 — SUBTITLE EDITING: produce concise, readable film subtitles. Keep distinct utterances in their original order. Break long speech at natural clause boundaries. Aim for no more than two short lines per cue and about 42 characters per line where the writing system permits, but never sacrifice essential meaning. Use natural punctuation. Do not add speaker labels, explanations, timestamps, sound-effect descriptions, quotation marks or summaries.",
-    "CONTEXT: recent subtitles are supplied only to maintain terminology and continuity and to detect the 0.5-second overlap between audio windows. If the opening words are clearly already represented in recent context, do not repeat them. Keep genuinely new repeated replies. Never use context as evidence that inaudible words were spoken.",
-    "If no intelligible speech is present, set speech_detected to false and use empty transcript and translated_text. If speech is present, set speech_detected true. If some speech is unclear, preserve the intelligible parts and do not fabricate the rest.",
-    "Return a JSON object matching the response schema exactly. No markdown or extra commentary.",
-    "Recent subtitle context: " + JSON.stringify(context)
+    "ROLE: You are a senior audio linguist, dialogue adapter and subtitle editor at a top-tier international film localization studio.",
+    "Listen to the entire supplied audio window before writing. The task is faithful dialogue recognition and translation, never a summary.",
+    "SOURCE-LANGUAGE CONTROL: " + sourceHint + " Return the actual detected language in source_language.",
+    "RECOGNITION: transcribe every intelligible spoken phrase in the window in its original order, including brief replies, names, numbers and quiet words when genuinely audible. Separate speech from music and environmental noise. Do not guess, complete clipped words from imagination, or invent dialogue. If a phrase is partly unclear, retain the intelligible portion without fabricating the rest.",
+    "LOCALIZATION: translate into " + languageName(target) + ". Write as a skilled native-language subtitle adapter, not as a literal machine translator. Preserve the full meaning, intent, facts, tense, negation, point of view, names, numbers, relationships, level of formality, humor and emotional tone. Adapt idioms and cultural expressions naturally while preserving their intent. Do not add explanations, exaggerate emotion, censor, soften, or omit meaningful content.",
+    "DIALOGUE CONTINUITY: use recent context only to keep names, terminology, pronouns and style consistent and to identify the half-second audio overlap. Do not repeat dialogue already delivered in the previous chunk when it is clearly the same overlapping phrase. Do not remove a genuinely repeated line, and never treat context as proof that unheard words occurred.",
+    "SUBTITLE EDITING: create concise, instantly readable subtitles while preserving all essential meaning. Keep the speaker's original sequence. Break at natural grammatical and breath-group boundaries. Prefer one or two balanced lines, with roughly 42 characters per line for scripts where that is appropriate; adapt line length for CJK and other scripts rather than forcing English character counts. Avoid awkward orphan words, excessive punctuation, unnecessary fillers, and overly formal wording when the speaker is conversational. Use the target language's natural punctuation and orthography.",
+    "OUTPUT DISCIPLINE: translated_text must contain only the final target-language subtitle wording, with a newline only where a two-line subtitle break improves readability. transcript must contain the recognized source-language words. Do not include timestamps, speaker labels, markdown, quotation marks, notes, alternatives or commentary.",
+    "SILENCE: if there is no intelligible speech, set speech_detected false and leave transcript and translated_text empty. If speech is present, set speech_detected true.",
+    "Return exactly one JSON object matching the response schema. Do not include extra keys or prose.",
+    "Recent subtitle context (oldest to newest): " + JSON.stringify(context)
   ].join("\n");
   // Prefer the current multimodal Flash model for audio understanding. Keep
   // Flash-Lite as a lower-latency fallback if the primary model is unavailable,
