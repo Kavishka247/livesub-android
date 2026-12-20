@@ -52,7 +52,7 @@ export async function translate(input) {
     "RECENT DIALOGUE CONTEXT (oldest to newest): "+JSON.stringify(context),
     "GLOSSARY: "+JSON.stringify(glossary),
     "NEW SUBTITLE: "+text
-  ].join("\\n");
+  ].join("\n");
   const model=process.env.GEMINI_MODEL||"gemini-2.5-flash-lite";
   let response;
   try {
