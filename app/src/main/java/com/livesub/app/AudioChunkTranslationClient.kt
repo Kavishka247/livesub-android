@@ -59,6 +59,7 @@ object AudioChunkTranslationClient {
         apiKey: String,
         pcm: ByteArray,
         targetLanguage: String,
+        sourceLanguageProvider: () -> String,
         recentContextProvider: () -> List<String>,
         callback: (Result<AudioSubtitleResult>) -> Unit
     ) {
@@ -78,6 +79,7 @@ object AudioChunkTranslationClient {
                 val body = JSONObject().apply {
                     put("audio_base64", Base64.encodeToString(pcm, Base64.NO_WRAP))
                     put("target_language", targetLanguage.substringBefore("-"))
+                    put("source_language", sourceLanguageProvider())
                     put("recent_context", JSONArray(recentContextProvider().takeLast(3)))
                 }.toString()
                 connection = (URL("$base/audio-translate").openConnection() as HttpURLConnection).apply {
