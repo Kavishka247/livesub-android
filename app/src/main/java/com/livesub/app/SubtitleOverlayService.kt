@@ -5,6 +5,8 @@ import android.app.Activity
 import android.content.*
 import android.graphics.Color
 import android.graphics.PixelFormat
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
 import android.media.AudioAttributes
 import android.media.AudioFormat
 import android.media.AudioRecord
@@ -154,11 +156,19 @@ class SubtitleOverlayService : Service() {
         manager = getSystemService(WINDOW_SERVICE) as WindowManager
         subtitle = TextView(this).apply {
             text = "LiveSub — waiting for speech…"
-            textSize = 18f
+            textSize = 19f
+            typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
             setTextColor(Color.WHITE)
-            setBackgroundColor(0xE6101827.toInt())
-            setPadding(22, 16, 22, 16)
+            background = GradientDrawable().apply {
+                setColor(0xE6000000.toInt())
+                cornerRadius = 14f
+                setStroke(1, 0x33FFFFFF)
+            }
+            setPadding(20, 14, 20, 14)
             gravity = Gravity.CENTER
+            setLineSpacing(3f, 1.0f)
+            setShadowLayer(2f, 0f, 1f, Color.BLACK)
+            includeFontPadding = false
         }
         val type = if (Build.VERSION.SDK_INT >= 26) WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY else WindowManager.LayoutParams.TYPE_PHONE
         val params = WindowManager.LayoutParams(
