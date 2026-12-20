@@ -60,3 +60,12 @@ Have fluent speakers review meaning, naturalness and subtitle readability. Recor
 ## Important status
 
 This document is an engineering plan, not a completed implementation. No model has been proven film-quality, no 50–100 language matrix has passed evaluation, and no production AI host is currently confirmed ready.
+
+
+## Implementation update (2026-12-20)
+
+- Added `backend/translation/app_multilingual.py`: a separate experimental FastAPI adapter selectable between MADLAD-400-3B-MT and Hy-MT3 through private environment variables. It preserves the existing `/health` and `/translate` style contract and requires the API key in the `X-API-Key` header.
+- Added `backend/translation/EXPERIMENTAL_MULTILINGUAL.md` with GPU test-run instructions and limitations.
+- The new adapter is isolated from `app.py`; the existing APK and production endpoint are not changed.
+- MADLAD context/glossary support is not implemented in this first adapter; the Hy-MT3 path does accept context, but its Sinhala quality remains unproven and previously poor.
+- No inference run, Android integration, audio pipeline test, latency benchmark, or fluent-speaker review has been completed for this adapter. It is not film-level or production-ready.
