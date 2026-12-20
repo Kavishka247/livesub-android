@@ -55,8 +55,9 @@ try {
           break;
         }
         const text = safeText(body?.candidates?.[0]?.content?.parts?.map(p=>p.text||"").join(""));
+        if (!text) { result.last_error = `Gemini model ${model} returned an empty result`; result.latency_ms = elapsed; continue; }
         result.model = model; result.latency_ms = elapsed; result.translation = text;
-        result.speech_detected = Boolean(text && text !== "[NO_SPEECH]");
+        result.speech_detected = text !== "[NO_SPEECH]";
         completed = true; break;
       } catch (e) {
         result.last_error = String(e).slice(0,500);
