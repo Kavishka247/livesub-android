@@ -133,9 +133,12 @@ export default async function handler(req,res) {
       lastStatus=response.status;
       const detail=await response.text().catch(()=>"");
       lastDetail="Gemini audio request failed (HTTP "+response.status+"): "+detail.slice(0,160);
-      // Quota errors are unlikely to improve by switching models, but try one
-      // alternative because free-tier model availability can differ.
-      if([404,429,503].includes(response.status)) continue;
+      // A 429 quota response is usually project/account-wide. Trying a
+      // second model immediately only adds another long wait without fixing it.
+      if(response.status===429)
+        return res.status(429).json({detail:lastDetail});
+      // Model availability and temporary capacity errors may differ by model.
+      if([404,503].includes(response.status)) continue;
       return res.status(502).json({detail:lastDetail});
     }
     const data=await response.json().catch(()=>({}));
