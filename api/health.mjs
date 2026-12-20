@@ -18,5 +18,5 @@ export default async function handler(req,res){
     check(clean(process.env.LIVESUB_TRANSLATION_SERVER_URL),key)
   ]);
   const ready=whisper.ready&&translation.ready;
-  return res.status(ready?200:503).json({status:ready?"ok":"disconnected",ready,translation_mode:"split_whisper_madlad",services:{whisper,translation},detail:ready?"Both AI hosts are ready":"One or both AI hosts are not configured or ready"});
+  return res.status(ready?200:503).json({status:ready?"ok":"disconnected",ready,translation_mode:"whisper_plus_hymt3",services:{whisper,translation},detail:ready?"Whisper and Hy-MT3 hosts are ready":"One or both AI hosts are not configured or ready"});
 }
