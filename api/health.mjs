@@ -5,7 +5,7 @@ export default async function handler(req,res) {
   if(!authorized(req)) return res.status(401).json({detail:"Invalid LiveSub client key"});
 
   const base=String(process.env.LIVESUB_AI_SERVER_URL||"").trim().replace(/\/+$/,"");
-  const key=String(process.env.LIVESUB_BACKEND_API_KEY||"").trim();
+  const key=String(process.env.LIVESUB_API_KEY||"").trim();
   if(!base||!key) return res.status(503).json({
     status:"disconnected",ready:false,
     translation_mode:"self_hosted_whisper_plus_madlad",
