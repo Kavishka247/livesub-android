@@ -85,7 +85,7 @@ export default async function handler(req,res) {
     "OUTPUT DISCIPLINE: translated_text must contain only the final target-language subtitle wording, with a newline only where a two-line subtitle break improves readability. transcript must contain the recognized source-language words. Do not include timestamps, speaker labels, markdown, quotation marks, notes, alternatives or commentary.",
     "SILENCE: if there is no intelligible speech, set speech_detected false and leave transcript and translated_text empty. If speech is present, set speech_detected true.",
     "Return exactly one JSON object matching the response schema. Do not include extra keys or prose.",
-    "Recent subtitle context (oldest to newest): " + JSON.stringify(context)
+    "Recent dialogue context (oldest to newest; each entry may contain a source line and its delivered target subtitle): " + JSON.stringify(context)
   ].join("\n");
   // Prefer the current multimodal Flash model for audio understanding. Keep
   // Flash-Lite as a lower-latency fallback if the primary model is unavailable,
