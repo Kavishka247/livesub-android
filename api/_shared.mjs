@@ -53,7 +53,7 @@ export async function translate(input) {
     "GLOSSARY: "+JSON.stringify(glossary),
     "NEW SUBTITLE: "+text
   ].join("\n");
-  const model=process.env.GEMINI_MODEL||"gemini-2.5-flash-lite";
+  const model=process.env.GEMINI_MODEL||"gemini-3.5-flash-lite";
   let response;
   try {
     response=await fetch("https://generativelanguage.googleapis.com/v1beta/models/"+model+":generateContent",{
