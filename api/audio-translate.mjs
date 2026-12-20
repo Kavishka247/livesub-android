@@ -1,39 +1,30 @@
-import {authorized,json} from "./_shared.mjs";
+import {authorized} from "./_shared.mjs";
 
-function backendConfig() {
-  const base=String(process.env.LIVESUB_AI_SERVER_URL||"").trim().replace(/\/+$/,"");
-  const key=String(process.env.LIVESUB_API_KEY||"").trim();
-  return {base,key};
+const clean=(v)=>String(v||"").trim().replace(/\/+$/,"");
+async function post(base,path,key,body,timeout){
+  const r=await fetch(base+path,{method:"POST",headers:{"content-type":"application/json","x-api-key":key},body:JSON.stringify(body),signal:AbortSignal.timeout(timeout)});
+  const data=await r.json().catch(()=>({detail:"AI host returned invalid JSON"}));
+  return {status:r.status,data};
 }
-
-export default async function handler(req,res) {
+export default async function handler(req,res){
   if(req.method!=="POST") return res.status(405).json({detail:"Method not allowed"});
   if(!authorized(req)) return res.status(401).json({detail:"Invalid LiveSub client key"});
-
-  const {base,key}=backendConfig();
-  if(!base||!key) return res.status(503).json({
-    detail:"Self-hosted Whisper + MADLAD server is not connected. Configure LIVESUB_AI_SERVER_URL in Vercel. LIVESUB_API_KEY is already used for backend authentication.",
-    translation_mode:"self_hosted_whisper_plus_madlad",
-    ready:false
-  });
-
+  const whisper=clean(process.env.LIVESUB_WHISPER_SERVER_URL);
+  const translator=clean(process.env.LIVESUB_TRANSLATION_SERVER_URL);
+  const key=String(process.env.LIVESUB_API_KEY||"").trim();
+  if(!whisper||!translator||!key) return res.status(503).json({ready:false,translation_mode:"split_whisper_madlad",detail:"Configure LIVESUB_WHISPER_SERVER_URL and LIVESUB_TRANSLATION_SERVER_URL in Vercel. Keep LIVESUB_API_KEY secret."});
   let input;
-  try { input=typeof req.body==="object"&&req.body!==null?req.body:JSON.parse(req.body||"{}"); }
-  catch { return res.status(400).json({detail:"Invalid JSON body"}); }
-
-  try {
-    const upstream=await fetch(base+"/audio-translate",{
-      method:"POST",
-      headers:{"content-type":"application/json","x-api-key":key},
-      body:JSON.stringify(input||{}),
-      signal:AbortSignal.timeout(55000)
-    });
-    const payload=await upstream.json().catch(()=>({detail:"Self-hosted AI server returned invalid JSON"}));
-    return res.status(upstream.status).json(payload);
-  } catch(error) {
-    return res.status(504).json({
-      detail:"Could not reach the self-hosted Whisper + MADLAD server before timeout.",
-      reason:error?.name==="TimeoutError"?"upstream_timeout":"upstream_connection_failed"
-    });
+  try{input=typeof req.body==="object"&&req.body!==null?req.body:JSON.parse(req.body||"{}");}
+  catch{return res.status(400).json({detail:"Invalid JSON body"});}
+  try{
+    const asr=await post(whisper,"/transcribe",key,{audio_base64:input.audio_base64,source_language:input.source_language||"auto"},50000);
+    if(asr.status<200||asr.status>=300) return res.status(asr.status).json({detail:"Whisper host failed",stage:"whisper",upstream:asr.data});
+    if(!asr.data.transcript) return res.status(200).json({translated_text:"",transcript:"",source_language:asr.data.source_language||"und",speech_detected:false,translation_mode:"split_whisper_madlad"});
+    const mt=await post(translator,"/translate",{},{},1000).catch(()=>null);
+    const translated=await post(translator,"/translate",key,{text:asr.data.transcript,target_language:input.target_language,source_language:asr.data.source_language,recent_context:input.recent_context||[]},50000);
+    if(translated.status<200||translated.status>=300) return res.status(translated.status).json({detail:"MADLAD host failed",stage:"translation",upstream:translated.data,transcript:asr.data.transcript,source_language:asr.data.source_language});
+    return res.status(200).json({...translated.data,transcript:asr.data.transcript,source_language:asr.data.source_language,speech_detected:true,translation_mode:"split_whisper_madlad"});
+  }catch(error){
+    return res.status(504).json({detail:"Could not reach one of the AI hosts",reason:error?.name==="TimeoutError"?"upstream_timeout":"upstream_connection_failed"});
   }
 }
