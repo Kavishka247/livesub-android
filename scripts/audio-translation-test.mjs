@@ -27,12 +27,14 @@ try {
   if (probe.status !== 0) throw new Error("Could not read audio duration/format.");
   const duration = Number(probe.stdout.trim());
   if (!Number.isFinite(duration) || duration < 1) throw new Error("Audio duration could not be determined.");
-  const starts = [...new Set([0, Math.max(0, Math.round(duration*0.33)-10), Math.max(0, Math.round(duration*0.66)-10), Math.max(0, duration-20)].map(x=>Math.floor(x)))];
+  const starts = [];
+  for (let t=0; t<duration; t+=19.5) starts.push(Number(t.toFixed(1)));
+  let recentContext = [];
   for (let i=0;i<starts.length;i++) {
     const wavPath = join(work, `segment-${i+1}.wav`);
     run(["-y","-ss",String(starts[i]),"-i",input,"-t","20","-vn","-ac","1","-ar","16000","-c:a","pcm_s16le",wavPath]);
     const wav = await readFile(wavPath);
-    const prompt = `Act as a professional film subtitle translator. Listen to the entire audio segment, automatically identify the spoken source language, and translate every intelligible spoken line into ${target}. Do not omit short replies. Do not invent words. Preserve meaning, tone, names and order. Write natural concise film subtitles, with sensible punctuation and at most two short lines per cue. Return only subtitle lines. If no intelligible speech, return exactly [NO_SPEECH].`;
+    const prompt = `Act as a professional film subtitle translator. Listen to the entire audio segment, automatically identify the spoken source language, and translate every intelligible spoken line into ${target}. Detect the source language automatically. Do not omit short replies. Do not invent words. Preserve meaning, tone, names and order. Write natural concise film subtitles, with sensible punctuation and at most two short lines per cue. The first half-second may overlap the previous segment: do not repeat already translated words, but do not omit new speech. Recent subtitle context: ${JSON.stringify(recentContext)}. Return only subtitle lines. If no intelligible speech, return exactly [NO_SPEECH].`;
     const models = ["gemini-3.8-flash","gemini-3.5-flash-lite"];
     let result = {segment:i+1,start_seconds:starts[i],duration_seconds:Math.min(20,Math.max(0,duration-starts[i]))};
     let completed = false;
@@ -64,6 +66,8 @@ try {
     if (!completed && !result.translation) result.status = "FAILED";
     else result.status = result.speech_detected ? "TRANSLATED" : "NO_SPEECH";
     results.push(result);
+    if (result.translation && result.translation !== "[NO_SPEECH]") recentContext = [...recentContext, result.translation].slice(-3);
+    await new Promise(resolve => setTimeout(resolve, 4200));
   }
   const report = {
     created_at:new Date().toISOString(), target_language:target, audio_duration_seconds:duration,
