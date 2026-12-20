@@ -5,7 +5,7 @@ from fastapi import FastAPI, Header, HTTPException
 from pydantic import BaseModel, Field
 from faster_whisper import WhisperModel
 
-MODEL_ID=os.getenv("LIVESUB_ASR_MODEL","base")
+MODEL_ID=os.getenv("LIVESUB_ASR_MODEL","large-v3-turbo")
 API_KEY=os.getenv("LIVESUB_API_KEY","")
 model=None
 
