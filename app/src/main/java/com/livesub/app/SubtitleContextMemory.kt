@@ -1,6 +1,8 @@
 package com.livesub.app
 
+import java.text.BreakIterator
 import java.util.ArrayDeque
+import java.util.Locale
 
 /** Short-lived dialogue memory. Nothing is written to disk. */
 class SubtitleContextMemory(
@@ -50,21 +52,53 @@ class SubtitleContextMemory(
 
     companion object {
         fun formatForOverlay(value: String, maxLineChars: Int = 42): String {
-            val words = value.trim().split(Regex("\\s+")).filter { it.isNotBlank() }
-            if (words.isEmpty()) return ""
+            val normalized = value.trim().replace(Regex("\\s+"), " ")
+            if (normalized.isEmpty() || maxLineChars < 1) return ""
+
+            // Line breaking supports both whitespace-delimited languages and
+            // scripts such as Chinese/Japanese that do not separate words.
+            val iterator = BreakIterator.getLineInstance(Locale.ROOT)
+            iterator.setText(normalized)
             val lines = mutableListOf<String>()
-            var line = ""
-            for (word in words) {
-                val candidate = if (line.isEmpty()) word else "$line $word"
-                if (line.isNotEmpty() && candidate.length > maxLineChars) {
-                    lines.add(line)
-                    line = word
+            var line = StringBuilder()
+            var start = iterator.first()
+            var next = iterator.next()
+            while (next != BreakIterator.DONE) {
+                val part = normalized.substring(start, next)
+                val candidate = line.toString() + part
+                if (line.isNotEmpty() && candidate.trimEnd().codePointCount(0, candidate.trimEnd().length) > maxLineChars) {
+                    lines.add(line.toString().trim())
+                    line = StringBuilder(part.trimStart())
                 } else {
-                    line = candidate
+                    line.append(part)
                 }
+
+                // Split an unusually long unbroken token at Unicode character
+                // boundaries without breaking UTF-16 surrogate pairs.
+                if (line.codePointCount(0, line.length) > maxLineChars) {
+                    val characters = BreakIterator.getCharacterInstance(Locale.ROOT)
+                    characters.setText(line.toString())
+                    var charStart = characters.first()
+                    var charEnd = characters.next()
+                    var piece = StringBuilder()
+                    while (charEnd != BreakIterator.DONE) {
+                        val character = line.substring(charStart, charEnd)
+                        if (piece.codePointCount(0, piece.length) >= maxLineChars) {
+                            lines.add(piece.toString().trim())
+                            piece = StringBuilder()
+                        }
+                        piece.append(character)
+                        charStart = charEnd
+                        charEnd = characters.next()
+                    }
+                    line = piece
+                }
+
+                start = next
+                next = iterator.next()
             }
-            if (line.isNotEmpty()) lines.add(line)
-            return lines.joinToString("\n")
+            if (line.isNotEmpty()) lines.add(line.toString().trim())
+            return lines.filter { it.isNotEmpty() }.joinToString("\n")
         }
     }
 }
