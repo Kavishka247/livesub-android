@@ -10,16 +10,35 @@ import java.nio.charset.StandardCharsets
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
+import java.util.TreeMap
+import java.util.concurrent.atomic.AtomicLong
 
 /** Sends short 16 kHz mono PCM chunks to Vercel for direct translated subtitle generation. */
 object AudioChunkTranslationClient {
-    // Process chunks strictly in capture order. This is important because each
-    // overlapping chunk uses the preceding translated subtitle as context to
-    // suppress duplicate words at the overlap boundary. Parallel requests could
-    // start before that context exists and produce repeated or inconsistent cues.
-    // A single worker also keeps memory/context ordering deterministic.
+    // Two workers prevent a slow model response from building an ever-growing
+    // audio backlog. Results are still delivered to the UI in capture order.
+    private val sequence = AtomicLong(0L)
+    private val deliveryLock = Any()
+    private val completed = TreeMap<Long, Pair<(Result<String>) -> Unit, Result<String>>>()
+    private var nextDelivery = 0L
+
+    private fun deliverInOrder(
+        id: Long,
+        callback: (Result<String>) -> Unit,
+        result: Result<String>
+    ) {
+        synchronized(deliveryLock) {
+            completed[id] = callback to result
+            while (true) {
+                val ready = completed.remove(nextDelivery) ?: break
+                nextDelivery++
+                ready.first(ready.second)
+            }
+        }
+    }
+
     private val requests = ThreadPoolExecutor(
-        1, 1, 0L, TimeUnit.MILLISECONDS,
+        2, 2, 0L, TimeUnit.MILLISECONDS,
         LinkedBlockingQueue(),
         { task -> Thread(task, "LiveSubAudioSubtitle").apply { isDaemon = true } },
         ThreadPoolExecutor.AbortPolicy()
@@ -33,6 +52,8 @@ object AudioChunkTranslationClient {
         recentContextProvider: () -> List<String>,
         callback: (Result<String>) -> Unit
     ) {
+        val requestId = sequence.getAndIncrement()
+        try {
         requests.execute {
             var connection: HttpURLConnection? = null
             try {
@@ -68,12 +89,15 @@ object AudioChunkTranslationClient {
                     error(if (detail.isNotBlank()) detail else "LiveSub speech server returned HTTP $status")
                 }
                 val translated = JSONObject(response).optString("translated_text").trim()
-                callback(Result.success(translated))
+                deliverInOrder(requestId, callback, Result.success(translated))
             } catch (error: Exception) {
-                callback(Result.failure(error))
+                deliverInOrder(requestId, callback, Result.failure(error))
             } finally {
                 connection?.disconnect()
             }
+        }
+        } catch (error: Exception) {
+            deliverInOrder(requestId, callback, Result.failure(error))
         }
     }
 }
