@@ -77,7 +77,7 @@ object AudioChunkTranslationClient {
                     connection = (URL("$base/audio-translate").openConnection() as HttpURLConnection).apply {
                         requestMethod = "POST"
                         connectTimeout = 6000
-                        readTimeout = 30000
+                        readTimeout = 65000
                         doOutput = true
                         setRequestProperty("Content-Type", "application/json; charset=utf-8")
                         setRequestProperty("Accept", "application/json")
