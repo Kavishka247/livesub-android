@@ -52,6 +52,7 @@ export default async function handler(req,res) {
   const models=[...new Set([process.env.GEMINI_AUDIO_MODEL||"gemini-3.5-flash-lite","gemini-3.5-flash"])];
   let lastStatus=502;
   let lastDetail="Gemini returned an empty audio translation";
+  let noSpeechModel="";
   for(const model of models) {
     let response;
     try {
@@ -84,8 +85,13 @@ export default async function handler(req,res) {
     const data=await response.json().catch(()=>({}));
     const candidate=data?.candidates?.[0];
     const translated=(candidate?.content?.parts||[]).map(p=>p.text||"").join("").trim();
-    if(translated==="[NO_SPEECH]")
-      return res.status(200).json({translated_text:"",speech_detected:false,model});
+    if(translated==="[NO_SPEECH]") {
+      // A short/quiet speech segment can be misclassified by the first model.
+      // Ask the fallback model before deciding that the audio contains no speech.
+      noSpeechModel=model;
+      lastDetail="Gemini model "+model+" classified this audio as no speech";
+      continue;
+    }
     if(translated)
       return res.status(200).json({translated_text:translated,speech_detected:true,model,target_language:target});
     // Empty output is NOT treated as silence. Try the next model so spoken
@@ -93,5 +99,7 @@ export default async function handler(req,res) {
     lastStatus=502;
     lastDetail="Gemini model "+model+" returned an empty result"+(candidate?.finishReason?" ("+candidate.finishReason+")":"");
   }
+  if(noSpeechModel && lastStatus===502 && lastDetail.startsWith("Gemini model "))
+    return res.status(200).json({translated_text:"",speech_detected:false,model:noSpeechModel});
   return res.status(lastStatus===504?504:502).json({detail:lastDetail+"; all configured audio models were tried"});
 }
