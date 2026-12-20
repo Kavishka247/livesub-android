@@ -13,19 +13,26 @@ import java.util.concurrent.TimeUnit
 import java.util.TreeMap
 import java.util.concurrent.atomic.AtomicLong
 
+/** Recognition and localized subtitle returned for one audio window. */
+data class AudioSubtitleResult(
+    val transcript: String,
+    val translatedText: String,
+    val sourceLanguage: String
+)
+
 /** Sends short 16 kHz mono PCM chunks to Vercel for direct translated subtitle generation. */
 object AudioChunkTranslationClient {
     // Two workers prevent a slow model response from building an ever-growing
     // audio backlog. Results are still delivered to the UI in capture order.
     private val sequence = AtomicLong(0L)
     private val deliveryLock = Any()
-    private val completed = TreeMap<Long, Pair<(Result<String>) -> Unit, Result<String>>>()
+    private val completed = TreeMap<Long, Pair<(Result<AudioSubtitleResult>) -> Unit, Result<AudioSubtitleResult>>>()
     private var nextDelivery = 0L
 
     private fun deliverInOrder(
         id: Long,
-        callback: (Result<String>) -> Unit,
-        result: Result<String>
+        callback: (Result<AudioSubtitleResult>) -> Unit,
+        result: Result<AudioSubtitleResult>
     ) {
         synchronized(deliveryLock) {
             completed[id] = callback to result
@@ -53,7 +60,7 @@ object AudioChunkTranslationClient {
         pcm: ByteArray,
         targetLanguage: String,
         recentContextProvider: () -> List<String>,
-        callback: (Result<String>) -> Unit
+        callback: (Result<AudioSubtitleResult>) -> Unit
     ) {
         val requestId = sequence.getAndIncrement()
         try {
@@ -91,8 +98,15 @@ object AudioChunkTranslationClient {
                     catch (_: Exception) { "" }
                     error(if (detail.isNotBlank()) detail else "LiveSub speech server returned HTTP $status")
                 }
-                val translated = JSONObject(response).optString("translated_text").trim()
-                deliverInOrder(requestId, callback, Result.success(translated))
+                val payload = JSONObject(response)
+                val translated = payload.optString("translated_text").trim()
+                val transcript = payload.optString("transcript").trim()
+                val sourceLanguage = payload.optString("source_language", "und").trim()
+                deliverInOrder(
+                    requestId,
+                    callback,
+                    Result.success(AudioSubtitleResult(transcript, translated, sourceLanguage))
+                )
             } catch (error: Exception) {
                 deliverInOrder(requestId, callback, Result.failure(error))
             } finally {
