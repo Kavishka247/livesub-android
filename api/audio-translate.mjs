@@ -71,7 +71,17 @@ export default async function handler(req,res) {
     return res.status(422).json({detail:"Audio chunk must be 0.5 to 28 seconds of 16 kHz mono PCM"});
   const wav=wavFromPcm(normalizePcm16(pcm));
   const context=Array.isArray(input.recent_context)?input.recent_context.slice(-3).map(x=>String(x).slice(0,240)):[];
-  const prompt="Act as an expert audiovisual subtitle translator. First carefully listen to the ENTIRE supplied audio, identify every intelligible spoken line and its language, then translate those lines into "+languageName(target)+". Detect the source language automatically"+(source!=="auto"?" (the expected source language is "+languageName(source)+")":"")+". ACCURACY RULES: translate the meaning of every audible dialogue turn, including brief replies, interruptions and quiet speech; never skip a line merely because it is short. Do not guess words masked by noise and do not invent speech. Preserve names, relationships, facts, intent, humor, idioms, emotion and character voice. SUBTITLE RULES: write fluent, natural, concise dialogue as a professional human film subtitler would; avoid literal word-for-word phrasing, awkward grammar and unnecessary repetition. Keep the original order of dialogue. Use sensible punctuation and separate distinct speaker turns with a new line. Format subtitles for comfortable film viewing: use no more than two short lines for a single subtitle cue where possible, aim for about 42 characters per line when the target writing system permits, and prefer concise natural phrasing. Never cut essential meaning or omit a dialogue turn just to meet a line-length target. Do not add speaker labels, timestamps, explanations, summaries, sound descriptions or quotation marks unless spoken. If a sentence clearly continues across the segment, translate the audible part naturally without pretending the missing audio was heard. OVERLAP HANDLING: this audio window may begin with up to half a second already heard in the previous window. Compare the opening audio/dialogue with Recent subtitle context. If the opening words are clearly the same dialogue already translated, do not output those words again; output only the genuinely new continuation. If the repeated portion is needed to understand grammar, use it internally but do not print it again. Do not remove a genuinely new short reply just because it resembles earlier wording. CONTEXT is only for names and continuity; never repeat previous subtitles. Return ONLY the translated subtitle lines. If the segment contains no intelligible speech, return exactly [NO_SPEECH]. Recent subtitle context: "+JSON.stringify(context);
+  const prompt = [
+    "You are the audio-language and subtitle department of a professional film localization studio.",
+    "Listen to the complete audio window before deciding what was said. This is a translation task, not a summary.",
+    "TASK 1 — RECOGNITION: identify the spoken language and transcribe only words that are actually audible. Recover short replies, names, numbers and quiet speech when intelligible. Do not invent words, fill gaps from assumptions, or treat background music/noise as dialogue.",
+    "TASK 2 — LOCALIZATION: translate the recognized dialogue into " + languageName(target) + ". Translate meaning and intent, not word-for-word structure. Use fluent, idiomatic, natural spoken language that a native subtitle editor would choose. Preserve the speaker's tone, emotion, humor, politeness, relationships, names, facts, tense, negation, numbers and point of view. Do not censor or embellish.",
+    "TASK 3 — SUBTITLE EDITING: produce concise, readable film subtitles. Keep distinct utterances in their original order. Break long speech at natural clause boundaries. Aim for no more than two short lines per cue and about 42 characters per line where the writing system permits, but never sacrifice essential meaning. Use natural punctuation. Do not add speaker labels, explanations, timestamps, sound-effect descriptions, quotation marks or summaries.",
+    "CONTEXT: recent subtitles are supplied only to maintain terminology and continuity and to detect the 0.5-second overlap between audio windows. If the opening words are clearly already represented in recent context, do not repeat them. Keep genuinely new repeated replies. Never use context as evidence that inaudible words were spoken.",
+    "If no intelligible speech is present, set speech_detected to false and use empty transcript and translated_text. If speech is present, set speech_detected true. If some speech is unclear, preserve the intelligible parts and do not fabricate the rest.",
+    "Return a JSON object matching the response schema exactly. No markdown or extra commentary.",
+    "Recent subtitle context: " + JSON.stringify(context)
+  ].join("\\n");
   // Prefer the current multimodal Flash model for audio understanding. Keep
   // Flash-Lite as a lower-latency fallback if the primary model is unavailable,
   // rate-limited, or returns no usable subtitle text. An explicit deployment
@@ -91,7 +101,21 @@ export default async function handler(req,res) {
             {text:prompt},
             {inlineData:{mimeType:"audio/wav",data:wav.toString("base64")}}
           ]}],
-          generationConfig:{temperature:0.1,maxOutputTokens:512}
+          generationConfig:{
+            temperature:0.1,
+            maxOutputTokens:768,
+            responseMimeType:"application/json",
+            responseSchema:{
+              type:"OBJECT",
+              properties:{
+                source_language:{type:"STRING"},
+                transcript:{type:"STRING"},
+                translated_text:{type:"STRING"},
+                speech_detected:{type:"BOOLEAN"}
+              },
+              required:["source_language","transcript","translated_text","speech_detected"]
+            }
+          }
         }),
         signal:AbortSignal.timeout(18000)
       });
@@ -111,20 +135,37 @@ export default async function handler(req,res) {
     }
     const data=await response.json().catch(()=>({}));
     const candidate=data?.candidates?.[0];
-    const translated=(candidate?.content?.parts||[]).map(p=>p.text||"").join("").trim();
-    if(translated==="[NO_SPEECH]") {
-      // A short/quiet speech segment can be misclassified by the first model.
-      // Ask the fallback model before deciding that the audio contains no speech.
+    const raw=(candidate?.content?.parts||[]).map(p=>p.text||"").join("").trim();
+    let result;
+    try {
+      result=JSON.parse(raw);
+    } catch {
+      lastStatus=502;
+      lastDetail="Gemini model "+model+" returned invalid structured subtitle data";
+      continue;
+    }
+    const translated=String(result?.translated_text||"").trim();
+    const transcript=String(result?.transcript||"").trim();
+    const sourceLanguage=String(result?.source_language||"").trim();
+    if(result?.speech_detected===false && !translated && !transcript) {
+      // Confirm silence with the fallback model before suppressing a subtitle.
       noSpeechModels.push(model);
       lastDetail="Gemini model "+model+" classified this audio as no speech";
       continue;
     }
-    if(translated)
-      return res.status(200).json({translated_text:translated,speech_detected:true,model,target_language:target});
-    // Empty output is NOT treated as silence. Try the next model so spoken
-    // dialogue is not silently dropped by the Android subtitle pipeline.
+    if(translated && transcript) {
+      return res.status(200).json({
+        translated_text:translated,
+        transcript,
+        source_language:sourceLanguage||"und",
+        speech_detected:true,
+        model,
+        target_language:target
+      });
+    }
+    // Never silently drop speech because the model returned a partial object.
     lastStatus=502;
-    lastDetail="Gemini model "+model+" returned an empty result"+(candidate?.finishReason?" ("+candidate.finishReason+")":"");
+    lastDetail="Gemini model "+model+" returned incomplete subtitle data"+(candidate?.finishReason?" ("+candidate.finishReason+")":"");
   }
   if(noSpeechModels.length===models.length)
     return res.status(200).json({translated_text:"",speech_detected:false,model:noSpeechModels[noSpeechModels.length-1]});
