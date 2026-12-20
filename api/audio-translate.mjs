@@ -1,12 +1,12 @@
 import {authorized,json} from "./_shared.mjs";
 
 const LANGUAGES = {
-  af:"Afrikaans", ar:"Arabic", bn:"Bengali", my:"Burmese", zh:"Chinese", nl:"Dutch", en:"English",
-  fr:"French", de:"German", gu:"Gujarati", hi:"Hindi", id:"Indonesian", it:"Italian", ja:"Japanese",
-  jv:"Javanese", kn:"Kannada", ko:"Korean", ms:"Malay", ml:"Malayalam", mr:"Marathi", ne:"Nepali",
-  fa:"Persian", pl:"Polish", pt:"Portuguese", pa:"Punjabi", ru:"Russian", si:"Sinhala", es:"Spanish",
+  af:"Afrikaans", am:"Amharic", ar:"Arabic", az:"Azerbaijani", bn:"Bengali", bs:"Bosnian", bg:"Bulgarian", my:"Burmese", ca:"Catalan", zh:"Chinese", hr:"Croatian", cs:"Czech", da:"Danish", nl:"Dutch", en:"English", fi:"Finnish",
+  fr:"French", de:"German", el:"Greek", gu:"Gujarati", he:"Hebrew", hi:"Hindi", hu:"Hungarian", id:"Indonesian", it:"Italian", ja:"Japanese",
+  jv:"Javanese", kn:"Kannada", kk:"Kazakh", km:"Khmer", ko:"Korean", lo:"Lao", lv:"Latvian", lt:"Lithuanian", ms:"Malay", ml:"Malayalam", mr:"Marathi", ne:"Nepali", no:"Norwegian",
+  fa:"Persian", pl:"Polish", pt:"Portuguese", pa:"Punjabi", ro:"Romanian", ru:"Russian", si:"Sinhala", sk:"Slovak", sl:"Slovenian", es:"Spanish", su:"Sundanese", sv:"Swedish", tl:"Filipino",
   sw:"Swahili", ta:"Tamil", te:"Telugu", th:"Thai", tr:"Turkish", uk:"Ukrainian", ur:"Urdu",
-  vi:"Vietnamese", yo:"Yoruba", zu:"Zulu"
+  uz:"Uzbek", vi:"Vietnamese", cy:"Welsh", yo:"Yoruba", zu:"Zulu"
 };
 function languageName(code) {
   const short=String(code||"").trim().toLowerCase().replaceAll("_","-").split("-",1)[0];
