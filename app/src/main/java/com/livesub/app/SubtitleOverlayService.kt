@@ -355,12 +355,18 @@ class SubtitleOverlayService : Service() {
                                     val audioChunk = chunk.copyOf()
                                     AudioChunkTranslationClient.translateAudio(
                                         endpoint, apiKey, audioChunk, targetLocale,
+                                        { sourceLocale },
                                         { contextMemory.recentDialoguePairs() }
                                     ) { result ->
                                         result.onSuccess { subtitleResult ->
                                             val translated = subtitleResult.translatedText
                                             if (translated.isNotBlank()) {
                                                 val sourceText = subtitleResult.transcript.ifBlank { translated }
+                                                val detectedSource = subtitleResult.sourceLanguage.substringBefore("-").lowercase()
+                                                if (autoDetectSource && sourceLocale == "auto" && detectedSource.isNotBlank() && detectedSource != "und") {
+                                                    sourceLocale = detectedSource
+                                                    speechLanguageDetected = true
+                                                }
                                                 contextMemory.remember(sourceText, translated)
                                                 mainHandler.post {
                                                     showText(SubtitleContextMemory.formatForOverlay(translated))
