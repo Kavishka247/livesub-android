@@ -1,82 +1,63 @@
-# LiveSub free CPU server (first deployment)
+# LiveSub self-hosted CPU server
 
-This is the first practical self-hosted deployment profile. It uses the open-source
-`facebook/m2m100_418M` translation model (MIT license), which supports 100+ languages,
-including Sinhala, Tamil and Malayalam. It is a text translation model, not speech
-recognition and not a film-grade contextual dialogue model.
+The actual backend in `app.py` runs:
 
-## Free hosting target
+1. faster-whisper for speech recognition and automatic source-language detection.
+2. MADLAD-400-3B-MT for multilingual text translation.
 
-Oracle Cloud Always Free currently lists up to 2 OCPUs and 12 GB RAM for Ampere A1
-compute in the account's home region. This is CPU-only; do not expect GPU speed or
-guaranteed real-time film-quality translation. Capacity can be unavailable, and
-cloud terms/quotas can change. Check the provider's current limits before creating
-anything.
+It is not the smaller M2M100 model, and it does not call Gemini. The Android app's
+`AudioChunkTranslationClient` sends 16 kHz mono PCM16 chunks to `/audio-translate`.
 
-An adult account holder/parent or guardian must handle any cloud-account registration,
-identity checks, and billing verification. Do not share passwords, identity documents,
-payment details, or private keys in chat.
+## Hardware and cost reality
 
-## Deploy with Docker
+The default translation model has 3 billion parameters. A practical CPU experiment
+needs around 16 GB RAM or more, sufficient disk for model weights, and several CPU
+cores. A 12 GB free VM or small free CPU container may run out of memory. CPU-only
+translation can be slow and is not a promise of live, low-latency subtitles.
 
-Use an Ubuntu ARM64 VM with the Always Free eligible shape only. Keep resource
-allocation within the currently advertised free allowance. Install Docker using
-the provider's official Ubuntu instructions, then:
+There is no guaranteed free unlimited server or free GPU. Cloud availability,
+quotas, sleep behaviour and billing rules vary. Check the provider's current terms
+before creating a server. Do not enable paid resources or add payment details
+unless the account holder has reviewed and approved the cost.
+
+## Build and run on a suitable Linux host
+
+From the repository root:
 
 ```bash
-git clone https://github.com/Kavishka247/livesub-android.git
-cd livesub-android
-openssl rand -hex 32
+docker build -f backend/Dockerfile.free -t livesub-own-ai backend
 ```
 
-Save the generated value privately as the server's `LIVESUB_API_KEY`. Never commit
-it to GitHub or send it in chat.
+Create a long random secret privately on the server, then run:
 
 ```bash
-export LIVESUB_API_KEY='PASTE_THE_RANDOM_VALUE_ON_THE_SERVER_ONLY'
-docker build -f backend/Dockerfile.free -t livesub-free-cpu backend
+export LIVESUB_API_KEY='YOUR_PRIVATE_RANDOM_SECRET'
 docker run -d --name livesub-ai --restart unless-stopped \
   -p 127.0.0.1:8000:8000 \
   -e LIVESUB_API_KEY="$LIVESUB_API_KEY" \
-  -e LIVESUB_CPU_THREADS=2 \
+  -e LIVESUB_MODEL_ID='google/madlad400-3b-mt' \
+  -e LIVESUB_ASR_MODEL='base' \
   -v livesub-model-cache:/srv/model-cache \
-  livesub-free-cpu
+  livesub-own-ai
 ```
 
-The model downloads on first startup and needs several GB of disk. Keep port 8000
-private; do not expose it directly to the public internet. Put a TLS reverse proxy
-in front of it and configure HTTPS before entering the address in the Android app.
-Use a strong private API key. Do not log raw speech or subtitle text.
+Keep port 8000 private. Put a correctly configured HTTPS reverse proxy in front
+before using the endpoint remotely. Save the same private API key in LiveSub's
+server settings. Never commit the key or send it in chat.
 
 ## API
 
-- `GET /health` with header `X-API-Key`
-- `POST /translate` with header `X-API-Key`
+- `GET /health` with `X-API-Key`; wait for `ready: true`.
+- `POST /translate` for recognized text.
+- `POST /audio-translate` for base64-encoded 16 kHz mono PCM16 audio, target
+  language code and optional source-language hint.
 
-Example body:
+## Current limitations
 
-```json
-{
-  "text": "Good morning. How are you?",
-  "source_language": "en",
-  "target_language": "si",
-  "recent_context": [],
-  "glossary": {}
-}
-```
-
-The server only translates text that LiveSub's Android speech recognizer has already
-captured. Audio recognition remains on the phone in this first version. The API
-accepts context and glossary fields for compatibility but the M2M100 baseline does
-not use them; `context_used` therefore remains false.
-
-## Limits and next work
-
-- 2 CPU cores can make translation slow; only one model worker is configured.
-- Free hosting is not a promise of unlimited uptime, unlimited traffic, or free GPU.
-- This is a private prototype. Before public multi-user release add per-user auth,
-  quotas, abuse protection, monitoring, privacy controls and load tests.
-- Evaluate Sinhala, Tamil, Malayalam and each intended language pair with fluent
-  speakers before describing quality as professional.
-- The model's MIT license permits broad use, subject to its license terms; preserve
-  notices where required.
+- This is an open-model baseline, not a newly trained AI model or film-grade engine.
+- The translation model does not currently use dialogue context as an instruction.
+- Quality varies by language pair, accent, noise and recognition accuracy.
+- The repository's CI checks Python syntax and helper tests; it does not deploy,
+  load-test, or prove model quality against real audio.
+- Before public multi-user release, add rate limits, monitoring, privacy controls,
+  abuse protection and language-pair evaluation by fluent speakers.
