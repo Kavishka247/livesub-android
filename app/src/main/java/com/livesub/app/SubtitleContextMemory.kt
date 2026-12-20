@@ -48,6 +48,19 @@ class SubtitleContextMemory(
     }
 
     @Synchronized
+    fun recentDialoguePairs(): List<String> {
+        val result = mutableListOf<String>()
+        var chars = 0
+        for (turn in turns.toList().asReversed()) {
+            val pair = "Source: ${turn.source}\nSubtitle: ${turn.translated}"
+            if (chars + pair.length > maxChars) break
+            result.add(pair)
+            chars += pair.length
+        }
+        return result.asReversed()
+    }
+
+    @Synchronized
     fun clear() = turns.clear()
 
     companion object {
