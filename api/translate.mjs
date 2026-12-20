@@ -10,7 +10,7 @@ export default async function handler(req,res){
     const payload=await result.json().catch(()=>({detail:"Gemini returned invalid JSON"}));
     return res.status(result.status).json(payload);
   }
-  const base=String(process.env.LIVESUB_TRANSLATION_SERVER_URL||"").trim().replace(/\\/+$/,"");
+  const base=String(process.env.LIVESUB_TRANSLATION_SERVER_URL||"").trim().replace(/\/+$/,"");
   const key=String(process.env.LIVESUB_API_KEY||"").trim();
   if(!base||!key) return res.status(503).json({ready:false,translation_mode:"split_whisper_madlad",detail:"Configure GEMINI_API_KEY for film-style translation or LIVESUB_TRANSLATION_SERVER_URL for the self-hosted translation model."});
   try{
