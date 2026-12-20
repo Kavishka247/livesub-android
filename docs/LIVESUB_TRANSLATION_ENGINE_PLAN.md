@@ -2,72 +2,57 @@
 
 ## Product target
 
-LiveSub is a general-purpose live subtitle translator. It must not be Sinhala-only:
+LiveSub is a general-purpose live subtitle translator:
 - Detect the spoken/source language automatically when the speech recognizer provides a reliable language signal.
 - Let the viewer choose the target language.
-- Support any source/target pair that the selected translation model actually supports.
+- Support language pairs covered by the selected translation model.
 - Preserve meaning, tone, names, speaker intent and continuity across subtitle segments.
 - Display readable, timed subtitles over other apps where Android and the source app permit capture.
 
-## Quality target: film-style subtitles
+## Quality target
 
-A professional subtitle workflow does more than translate isolated words. The engine should:
-1. Keep a rolling context window of recent recognized utterances.
-2. Buffer speech into meaning-complete clauses rather than translating every partial recognition fragment.
-3. Retain a small session glossary for names, places, recurring terms and character-specific wording.
-4. Translate each clause with the preceding context and target-language instructions.
-5. Keep subtitle lines concise and readable without deleting important meaning.
-6. Avoid showing unstable partial translations; replace them when a better final recognition result arrives.
-7. Preserve timestamps and avoid displaying old translations after newer speech.
-8. Fall back gracefully when source language, network or model is unavailable.
+Professional film subtitles require more than a strong translation model:
+1. High-quality speech recognition with stable final segments and timestamps.
+2. Meaning-complete subtitle clauses rather than isolated partial fragments.
+3. Rolling dialogue context and a session glossary for names, places and recurring terms.
+4. Natural target-language dialogue that preserves meaning, tone and relationships.
+5. Consistent terminology and concise readable line breaks.
+6. Stale-result suppression and subtitle/audio synchronization.
+7. Per-language-pair evaluation by fluent readers, including omissions and mistranslations.
 
-Machine translation cannot guarantee the same quality as human-edited film subtitles. Quality must be evaluated separately for each language pair.
+Machine translation cannot guarantee human-edited film-subtitle quality. Do not describe the app as film-level until real audio tests and language-pair evaluations pass.
 
-## Model strategy
+## Current selected model stack
 
-### Broad-coverage baseline
+- ASR service: faster-whisper, default model `large-v3-turbo` (configurable using `LIVESUB_ASR_MODEL`).
+- Translation service: Tencent `tencent/Hy-MT3-1.8B`, loaded with Transformers 5.6+ and its chat template.
+- Context: recent dialogue and optional glossary passed from the Android client through the Vercel gateway.
+- Gateway: Vercel `/api/audio-translate` calls Whisper first, then Hy-MT3. Gemini remains an optional fallback only when no Hy-MT3 translation host is configured.
 
-Evaluate Google's MADLAD-400 3B MT as the first broad multilingual baseline. Its published model card describes 400+ languages and an Apache-2.0 license. The model is a translation model, not a conversational context-aware subtitle editor; context must therefore be supplied through careful clause batching and post-processing, and quality must be benchmarked.
+Hy-MT3's model card lists Sinhala, Tamil and Malayalam among its supported languages and publishes the model under Apache-2.0. Verify each language pair with real samples; model coverage is not a quality guarantee.
 
-Do not select Meta NLLB-200 as the default product model without a separate license review: its published license is non-commercial.
+## Runtime constraints
 
-### Runtime constraint
+Hy-MT3-1.8B is a multi-gigabyte BF16 model. It cannot run on the user's 4GB Android phone and is not suitable for tiny free containers. A sufficiently provisioned GPU host or high-memory machine is needed; CPU inference can be slow. Whisper large-v3-turbo also needs a host with adequate memory/compute for responsive use. Open model weights do not make compute hosting free.
 
-Do not attempt to load a multi-billion-parameter model directly into the current Android app until memory, storage, speed, battery and thermal tests pass on the actual target phone. A 3B model is not a realistic assumption for a low-memory phone-only setup. The Android app should call a replaceable translation-engine interface. A self-hosted/free community inference endpoint may be explored, but free hosting is not guaranteed to be always-on, private, fast or unlimited.
+Do not hard-code secrets in the APK or ask the user to paste private keys into chat.
 
-No paid API key is required for the open model itself. Compute/hosting can still cost money. Never hard-code secrets in the APK or ask the user to paste private keys into chat.
+## Implemented in repository
 
-## Proposed app architecture
+- Split FastAPI services for Whisper ASR and translation.
+- Translation service adapter changed from MADLAD's seq2seq interface to Tencent Hy-MT3's causal language model and chat template.
+- Translation prompt now includes source-language hint, recent dialogue, glossary and film-subtitle style constraints.
+- Vercel gateway now prefers the configured Hy-MT3 host; Gemini is a fallback only when the Hy-MT3 host URL is absent.
+- Deployment guide documents required host and Vercel environment variables.
 
-1. **Audio capture:** retain the existing microphone and Android playback-capture paths, respecting Android permissions and source-app capture restrictions.
-2. **Speech recognition:** emit partial and final utterances with timestamps and language metadata where available.
-3. **Language routing:** normalize source and target language identifiers; use explicit source detection rather than assuming English.
-4. **Subtitle segmenter:** merge recognition fragments into meaning-complete clauses with a short bounded wait.
-5. **Context manager:** keep a small rolling transcript window and glossary for the current session only.
-6. **Translation adapter:** expose a provider-neutral interface so the app can switch between local and self-hosted open models without rewriting the overlay.
-7. **Subtitle formatter:** concise target-language phrasing, line wrapping, timing, speaker labels when known, and stale-result suppression.
-8. **Overlay:** display the newest stable translation and allow drag positioning.
+## Not yet completed or verified
 
-## Required validation before claiming film-subtitle quality
+- Neither AI host is confirmed deployed and connected to Vercel.
+- Model loading and inference have not been run against a provisioned host in this change.
+- The Android APK has not been rebuilt and tested with the new live engine.
+- Real-audio tests, Sinhala/Tamil/Malayalam quality evaluation, latency, dropped-chunk and synchronization checks remain outstanding.
+- No claim of film-level quality is justified until these tests pass.
 
-Build a multilingual evaluation set with permission-cleared sample speech/subtitles. Test multiple language pairs, accents, fast dialogue, names, idioms, overlapping speakers, background music and noisy audio. Have fluent readers assess meaning, naturalness and omissions. Measure recognition delay, translation delay, dropped utterances, subtitle readability, memory, battery and crash rate on the actual Android phone.
+## Required validation
 
-## Current implementation status
-
-A first two-stage playback pipeline is now implemented on the engineering branch:
-- Android captures short 16 kHz mono PCM playback chunks.
-- Cloudflare Workers AI Whisper large-v3-turbo transcribes each chunk.
-- Android ML Kit identifies the source language from the recognized text when automatic detection is selected.
-- Cloudflare Workers AI M2M100 translates the text into the selected target language.
-- The existing short-lived context memory is passed as a recognition hint and to the translation API.
-
-This is a meaningful replacement for the previous single-model audio-to-translation request, but it is still chunked batch processing rather than true continuous streaming. M2M100 is not context-aware film subtitle editing. The branch must pass CI, deploy, and be tested with real audio before it can be treated as usable. Do not describe it as film-level or production-ready yet.
-
-## Next engineering milestones
-
-- Add the provider-neutral translation request/result interface.
-- Add a bounded context and glossary manager.
-- Add subtitle clause segmentation and stale-result handling.
-- Prototype the selected open model outside the Android app and benchmark all target language pairs.
-- Choose a sustainable inference runtime only after device and hosting constraints are measured.
-- Integrate and build an APK only after the prototype passes basic multilingual tests.
+Use permission-cleared speech and reference subtitles. Evaluate English→Sinhala, English→Tamil, Sinhala→English, Tamil→English and additional supported pairs. Include names, idioms, fast speech, accents, music, noise and overlapping speakers. Measure ASR omissions, translation fidelity/naturalness, delay, dropped utterances, subtitle readability, RAM, GPU use and stability on the actual deployment host and Android phone.
