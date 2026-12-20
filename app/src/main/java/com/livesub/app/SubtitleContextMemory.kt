@@ -53,7 +53,7 @@ class SubtitleContextMemory(
     companion object {
         fun formatForOverlay(value: String, maxLineChars: Int = 42): String {
             if (maxLineChars < 1) return ""
-            val sourceLines = value.trim().replace("\\r\\n", "\\n").replace('\\r', '\\n')
+            val sourceLines = value.trim().replace("\r\n", "\n").replace('\r', '\n')
                 .split('\\n')
             val output = mutableListOf<String>()
 
@@ -105,7 +105,7 @@ class SubtitleContextMemory(
                 }
                 if (line.isNotEmpty()) output.add(line.toString().trim())
             }
-            return output.filter { it.isNotEmpty() }.joinToString("\\n")
+            return output.filter { it.isNotEmpty() }.joinToString("\n")
         }
     }
 }
