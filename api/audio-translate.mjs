@@ -1,6 +1,6 @@
 import {authorized, translate as translateWithGemini} from "./_shared.mjs";
 
-const clean=(v)=>String(v||"").trim().replace(/\\/+$/, "");
+const clean=(v)=>String(v||"").trim().replace(/\/+$/, "");
 async function post(base,path,key,body,timeout){
   const r=await fetch(base+path,{method:"POST",headers:{"content-type":"application/json","x-api-key":key},body:JSON.stringify(body),signal:AbortSignal.timeout(timeout)});
   const data=await r.json().catch(()=>({detail:"AI host returned invalid JSON"}));
@@ -26,7 +26,7 @@ export default async function handler(req,res){
   try{
     const asr=await post(whisper,"/transcribe",key,{audio_base64:input.audio_base64,source_language:input.source_language||"auto"},50000);
     if(asr.status<200||asr.status>=300) return res.status(asr.status).json({detail:"Whisper host failed",stage:"whisper",upstream:asr.data});
-    if(!asr.data.transcript) return res.status(200).json({translated_text:"",transcript:"",source_language:asr.data.source_language||"und",speech_detected:false,translation_mode:"split_whisper_madlad"});
+    if(!asr.data.transcript) return res.status(200).json({translated_text:"",transcript:"",source_language:asr.data.source_language||"und",speech_detected:false,translation_mode:useGemini?"whisper_plus_gemini_film_subtitles":"split_whisper_madlad"});
     let translation;
     let mode;
     if(useGemini){
