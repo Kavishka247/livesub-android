@@ -2,7 +2,7 @@ import {authorized,json} from "./_shared.mjs";
 
 function backendConfig() {
   const base=String(process.env.LIVESUB_AI_SERVER_URL||"").trim().replace(/\/+$/,"");
-  const key=String(process.env.LIVESUB_BACKEND_API_KEY||"").trim();
+  const key=String(process.env.LIVESUB_API_KEY||"").trim();
   return {base,key};
 }
 
