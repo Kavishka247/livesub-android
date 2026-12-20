@@ -20,7 +20,7 @@ data class AudioSubtitleResult(
     val sourceLanguage: String
 )
 
-/** Sends short 16 kHz mono PCM chunks to Vercel for direct translated subtitle generation. */
+/** Sends short 16 kHz mono PCM chunks to the configured self-hosted LiveSub AI server. */
 object AudioChunkTranslationClient {
     // Two workers prevent a slow model response from building an ever-growing
     // audio backlog. Results are still delivered to the UI in capture order.
@@ -46,7 +46,7 @@ object AudioChunkTranslationClient {
 
     private val requests = ThreadPoolExecutor(
         2, 2, 0L, TimeUnit.MILLISECONDS,
-        // Bound pending work: if Gemini is slower than playback, an unbounded
+        // Bound pending work: if the translation model is slower than playback, an unbounded
         // queue turns a live subtitle stream into subtitles for old audio.
         // Two in-flight requests plus two waiting chunks cap stale backlog.
         LinkedBlockingQueue<Runnable>(2),
