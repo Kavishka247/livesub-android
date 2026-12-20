@@ -1,34 +1,22 @@
-import {authorized,json} from "./_shared.mjs";
-
-export default async function handler(req,res) {
+import {authorized} from "./_shared.mjs";
+const clean=(v)=>String(v||"").trim().replace(/\/+$/,"");
+async function check(base,key){
+  if(!base) return {configured:false,ready:false,status:"not_configured"};
+  try{
+    const r=await fetch(base+"/health",{headers:{"x-api-key":key},signal:AbortSignal.timeout(12000)});
+    const data=await r.json().catch(()=>({}));
+    return {configured:true,http_status:r.status,...data,ready:r.ok&&data.ready===true};
+  }catch(error){return {configured:true,ready:false,status:"unreachable",reason:error?.name==="TimeoutError"?"timeout":"connection_failed"};}
+}
+export default async function handler(req,res){
   if(req.method!=="GET") return res.status(405).json({detail:"Method not allowed"});
   if(!authorized(req)) return res.status(401).json({detail:"Invalid LiveSub client key"});
-
-  const base=String(process.env.LIVESUB_AI_SERVER_URL||"").trim().replace(/\/+$/,"");
   const key=String(process.env.LIVESUB_API_KEY||"").trim();
-  if(!base||!key) return res.status(503).json({
-    status:"disconnected",ready:false,
-    translation_mode:"self_hosted_whisper_plus_madlad",
-    detail:"Configure LIVESUB_AI_SERVER_URL in Vercel. LIVESUB_API_KEY is already used for backend authentication."
-  });
-
-  try {
-    const upstream=await fetch(base+"/health",{
-      method:"GET",
-      headers:{"x-api-key":key},
-      signal:AbortSignal.timeout(12000)
-    });
-    const payload=await upstream.json().catch(()=>({}));
-    return res.status(upstream.status).json({
-      ...payload,
-      translation_mode:"self_hosted_whisper_plus_madlad",
-      backend_url_configured:true
-    });
-  } catch(error) {
-    return res.status(504).json({
-      status:"unreachable",ready:false,
-      translation_mode:"self_hosted_whisper_plus_madlad",
-      detail:"Self-hosted AI server health check failed."
-    });
-  }
+  if(!key) return res.status(503).json({ready:false,detail:"LIVESUB_API_KEY is not configured in Vercel"});
+  const [whisper,translation]=await Promise.all([
+    check(clean(process.env.LIVESUB_WHISPER_SERVER_URL),key),
+    check(clean(process.env.LIVESUB_TRANSLATION_SERVER_URL),key)
+  ]);
+  const ready=whisper.ready&&translation.ready;
+  return res.status(ready?200:503).json({status:ready?"ok":"disconnected",ready,translation_mode:"split_whisper_madlad",services:{whisper,translation},detail:ready?"Both AI hosts are ready":"One or both AI hosts are not configured or ready"});
 }
