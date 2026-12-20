@@ -219,8 +219,6 @@ class SubtitleOverlayService : Service() {
         recognizer?.destroy()
         active = true
         recognizer = SpeechRecognizer.createSpeechRecognizer(this).also { sr ->
-            // Use a proxy so newer Android speech services can deliver optional
-            // language-detection callbacks without breaking older API versions.
             val listener = Proxy.newProxyInstance(
                 RecognitionListener::class.java.classLoader,
                 arrayOf(RecognitionListener::class.java)
@@ -335,11 +333,11 @@ class SubtitleOverlayService : Service() {
 
             playbackThread = Thread({
                 val readBuffer = ByteArray(4096)
-                // Three-second windows with a half-second overlap reduce first-cue delay while preserving words
-                // that cross a chunk boundary. The backend uses recent subtitle context
-                // to avoid repeating dialogue already displayed from the overlap.
-                val chunkSize = SAMPLE_RATE * 2 * 3
-                val overlapBytes = SAMPLE_RATE // 0.5 seconds of 16-bit mono PCM
+                // 2.2-second windows start subtitle requests sooner than the old
+                // 3-second windows. Keep a short 0.35-second overlap for words
+                // crossing boundaries without repeatedly sending long old audio.
+                val chunkSize = (SAMPLE_RATE * 2 * 2.2).toInt()
+                val overlapBytes = (SAMPLE_RATE * 2 * 0.35).toInt()
                 val chunk = ByteArray(chunkSize)
                 var filled = 0
                 try {
@@ -355,8 +353,6 @@ class SubtitleOverlayService : Service() {
                                 offset += copy
                                 if (filled == chunkSize) {
                                     val audioChunk = chunk.copyOf()
-                                    // Do not discard quiet dialogue: send every captured chunk.
-                                    // The server returns an empty subtitle for genuine silence.
                                     AudioChunkTranslationClient.translateAudio(
                                         endpoint, apiKey, audioChunk, targetLocale,
                                         { contextMemory.recentDialoguePairs() }
@@ -404,8 +400,6 @@ class SubtitleOverlayService : Service() {
         }
     }
 
-    // Playback audio now follows a two-stage pipeline: Whisper ASR, then
-    // multilingual text translation. Detect language from the recognized words.
     private fun translatePlaybackTranscript(transcript: String, endpoint: String, apiKey: String) {
         val scriptLanguage = detectIndicScriptLanguage(transcript)
         val configuredLanguage = sourceLocale.takeIf { it.isNotBlank() && it != "auto" }
@@ -489,8 +483,6 @@ class SubtitleOverlayService : Service() {
         }
     }
 
-    // Prefer the actual writing system when the recognizer returns native-script
-    // Tamil or Malayalam. Provider language labels can otherwise be missing or wrong.
     private fun detectIndicScriptLanguage(text: String): String? {
         var tamil = 0
         var malayalam = 0
@@ -533,9 +525,6 @@ class SubtitleOverlayService : Service() {
             return
         }
 
-        // Translate a stable, meaningful partial hypothesis instead of waiting
-        // for the recognizer's often much later final callback. The short debounce
-        // avoids flashing unstable one-word hypotheses.
         if (phrase.split(Regex("\\s+")).size < 2 || phrase.length < 8) return
         pendingPartialText = phrase
         pendingPartialBundle = Bundle(bundle)
@@ -565,8 +554,6 @@ class SubtitleOverlayService : Service() {
         translateRecognizedPhrase(phrase, sourceLocale)
     }
 
-    // Fallback: identify the language from recognized words on-device.
-    // This does not depend on the speech provider's optional language-detection callback.
     private fun identifyLanguageFromText(phrase: String) {
         showText("Identifying spoken language…")
         val requestId = ++translationRequestId
@@ -579,9 +566,6 @@ class SubtitleOverlayService : Service() {
                         showText("Could not identify this sentence. Speak a little more clearly or try a longer sentence.")
                     } else {
                         sourceLocale = languageCode
-                        // Keep the detected language for the rest of this capture session.
-                        // Re-identifying every subtitle cue adds latency and can discard cues
-                        // while earlier language-identification callbacks are still running.
                         speechLanguageDetected = true
                         translateRecognizedPhrase(phrase, languageCode)
                     }
@@ -613,9 +597,6 @@ class SubtitleOverlayService : Service() {
             ) { result ->
                 mainHandler.post {
                     result.onSuccess { translated ->
-                        // Server requests are serialized in speech order; display every
-                        // completed cue instead of hiding earlier sentences when a newer
-                        // speech callback increments translationRequestId.
                         contextMemory.remember(phrase, translated)
                         showText(SubtitleContextMemory.formatForOverlay(translated))
                     }.onFailure {
