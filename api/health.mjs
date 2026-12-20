@@ -9,7 +9,7 @@ export default async function handler(req,res) {
   if(!base||!key) return res.status(503).json({
     status:"disconnected",ready:false,
     translation_mode:"self_hosted_whisper_plus_madlad",
-    detail:"Configure LIVESUB_AI_SERVER_URL and LIVESUB_BACKEND_API_KEY in Vercel."
+    detail:"Configure LIVESUB_AI_SERVER_URL in Vercel. LIVESUB_API_KEY is already used for backend authentication."
   });
 
   try {
