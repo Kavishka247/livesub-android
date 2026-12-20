@@ -8,11 +8,14 @@ translation requires a separately evaluated instruction model or fine-tuning.
 import os
 import re
 import threading
+import base64
+import io
+import wave
 from contextlib import asynccontextmanager
 from typing import Dict, List, Optional
 
 import torch
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Header
 from pydantic import BaseModel, Field
 from transformers import AutoModelForSeq2SeqLM, AutoTokenizer
 
@@ -24,7 +27,11 @@ MAX_SOURCE_TOKENS = int(os.getenv("LIVESUB_MAX_SOURCE_TOKENS", "384"))
 tokenizer = None
 model = None
 device = "cuda" if torch.cuda.is_available() else "cpu"
+asr_model = None
 model_lock = threading.Lock()
+asr_lock = threading.Lock()
+ASR_MODEL_ID = os.getenv("LIVESUB_ASR_MODEL", "base")
+API_KEY = os.getenv("LIVESUB_API_KEY", "")
 
 
 class TranslateRequest(BaseModel):
@@ -33,6 +40,13 @@ class TranslateRequest(BaseModel):
     source_language: Optional[str] = Field(default=None, max_length=32)
     recent_context: List[str] = Field(default_factory=list, max_length=6)
     glossary: Dict[str, str] = Field(default_factory=dict, max_length=40)
+
+
+class AudioTranslateRequest(BaseModel):
+    audio_base64: str = Field(min_length=1, max_length=1200000)
+    target_language: str = Field(min_length=2, max_length=32)
+    source_language: Optional[str] = Field(default="auto", max_length=32)
+    recent_context: List[str] = Field(default_factory=list, max_length=6)
 
 
 class TranslateResponse(BaseModel):
@@ -44,7 +58,7 @@ class TranslateResponse(BaseModel):
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    global tokenizer, model, device
+    global tokenizer, model, device, asr_model
     device = "cuda" if torch.cuda.is_available() else "cpu"
     try:
         tokenizer = AutoTokenizer.from_pretrained(MODEL_ID)
@@ -54,6 +68,13 @@ async def lifespan(app: FastAPI):
             low_cpu_mem_usage=True,
         ).to(device)
         model.eval()
+        from faster_whisper import WhisperModel
+        asr_model = WhisperModel(
+            ASR_MODEL_ID,
+            device=device,
+            compute_type="float16" if device == "cuda" else "int8",
+            cpu_threads=max(1, int(os.getenv("LIVESUB_ASR_CPU_THREADS", "4"))),
+        )
     except Exception as exc:
         raise RuntimeError(
             f"Could not load translation model {MODEL_ID}. "
@@ -62,25 +83,29 @@ async def lifespan(app: FastAPI):
     yield
     model = None
     tokenizer = None
+    asr_model = None
 
 
 app = FastAPI(title="LiveSub Self-Hosted Translation API", version="0.3.0", lifespan=lifespan)
 
 
 @app.get("/health")
-def health():
-    ready = model is not None and tokenizer is not None
+def health(x_api_key: Optional[str] = Header(default=None)):
+    require_api_key(x_api_key)
+    ready = model is not None and tokenizer is not None and asr_model is not None
     return {
         "status": "ok" if ready else "loading",
         "model": MODEL_ID,
         "device": device,
         "ready": ready,
-        "translation_mode": "multilingual_mt_baseline",
+        "translation_mode": "self_hosted_whisper_plus_madlad",
+        "speech_model": ASR_MODEL_ID,
     }
 
 
 @app.post("/translate", response_model=TranslateResponse)
-def translate(request: TranslateRequest):
+def translate(request: TranslateRequest, x_api_key: Optional[str] = Header(default=None)):
+    require_api_key(x_api_key)
     if model is None or tokenizer is None:
         raise HTTPException(status_code=503, detail="Translation model is not ready")
 
@@ -127,3 +152,87 @@ def translate(request: TranslateRequest):
         raise
     except Exception as exc:
         raise HTTPException(status_code=500, detail=f"Translation failed: {type(exc).__name__}") from exc
+
+
+def require_api_key(supplied: Optional[str]):
+    import hmac
+    if not API_KEY:
+        raise HTTPException(status_code=503, detail="LIVESUB_API_KEY is not configured on this server")
+    if not supplied or not hmac.compare_digest(supplied, API_KEY):
+        raise HTTPException(status_code=401, detail="Invalid LiveSub server key")
+
+
+@app.post("/audio-translate")
+def audio_translate(request: AudioTranslateRequest, x_api_key: Optional[str] = Header(default=None)):
+    """Transcribe PCM audio locally, then translate with the self-hosted MADLAD model."""
+    require_api_key(x_api_key)
+    if model is None or tokenizer is None or asr_model is None:
+        raise HTTPException(status_code=503, detail="Self-hosted AI models are still loading")
+
+    try:
+        pcm = base64.b64decode(request.audio_base64, validate=True)
+    except Exception:
+        raise HTTPException(status_code=400, detail="audio_base64 is not valid base64")
+    if len(pcm) < 16000 or len(pcm) > 900000 or len(pcm) % 2:
+        raise HTTPException(status_code=422, detail="Audio must be 0.5 to 28 seconds of 16 kHz mono PCM16")
+
+    wav_buffer = io.BytesIO()
+    with wave.open(wav_buffer, "wb") as wav_file:
+        wav_file.setnchannels(1)
+        wav_file.setsampwidth(2)
+        wav_file.setframerate(16000)
+        wav_file.writeframes(pcm)
+    wav_buffer.seek(0)
+
+    source_hint = (request.source_language or "auto").strip().lower().replace("_", "-").split("-", 1)[0]
+    if source_hint in ("", "auto", "und"):
+        source_hint = None
+
+    try:
+        with asr_lock:
+            segments, info = asr_model.transcribe(
+                wav_buffer,
+                language=source_hint,
+                beam_size=1,
+                vad_filter=True,
+                condition_on_previous_text=False,
+            )
+            recognized = " ".join(segment.text.strip() for segment in segments).strip()
+            detected_source = (info.language or "und").lower()
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"Speech recognition failed: {type(exc).__name__}") from exc
+
+    if not recognized:
+        return {
+            "translated_text": "",
+            "transcript": "",
+            "source_language": detected_source,
+            "speech_detected": False,
+            "model": f"{ASR_MODEL_ID}+{MODEL_ID}",
+            "target_language": request.target_language,
+        }
+
+    target = request.target_language.strip().lower().replace("_", "-").split("-", 1)[0]
+    if not re.fullmatch(r"[a-z]{2,3}", target):
+        raise HTTPException(status_code=422, detail="target_language must be a valid short language code")
+
+    prompt = f"<2{target}> {' '.join(recognized.split())}"
+    try:
+        with model_lock, torch.inference_mode():
+            inputs = tokenizer(prompt, return_tensors="pt", truncation=True, max_length=MAX_SOURCE_TOKENS)
+            inputs = {key: value.to(device) for key, value in inputs.items()}
+            output = model.generate(**inputs, max_new_tokens=MAX_NEW_TOKENS, num_beams=1, do_sample=False)
+            translated = tokenizer.decode(output[0], skip_special_tokens=True).strip()
+        if not translated:
+            raise ValueError("The translation model returned an empty result")
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"Translation failed: {type(exc).__name__}") from exc
+
+    return {
+        "translated_text": translated,
+        "transcript": recognized,
+        "source_language": detected_source,
+        "speech_detected": True,
+        "model": f"{ASR_MODEL_ID}+{MODEL_ID}",
+        "target_language": target,
+    }
