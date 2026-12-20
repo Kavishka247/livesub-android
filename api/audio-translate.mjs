@@ -47,11 +47,13 @@ export default async function handler(req,res) {
   const wav=wavFromPcm(pcm);
   const context=Array.isArray(input.recent_context)?input.recent_context.slice(-3).map(x=>String(x).slice(0,240)):[];
   const prompt="Act as an expert audiovisual subtitle translator. First carefully listen to the ENTIRE supplied audio, identify every intelligible spoken line and its language, then translate those lines into "+languageName(target)+". Detect the source language automatically"+(source!=="auto"?" (the expected source language is "+languageName(source)+")":"")+". ACCURACY RULES: translate the meaning of every audible dialogue turn, including brief replies, interruptions and quiet speech; never skip a line merely because it is short. Do not guess words masked by noise and do not invent speech. Preserve names, relationships, facts, intent, humor, idioms, emotion and character voice. SUBTITLE RULES: write fluent, natural, concise dialogue as a professional human film subtitler would; avoid literal word-for-word phrasing, awkward grammar and unnecessary repetition. Keep the original order of dialogue. Use sensible punctuation and separate distinct speaker turns with a new line. Format subtitles for comfortable film viewing: use no more than two short lines for a single subtitle cue where possible, aim for about 42 characters per line when the target writing system permits, and prefer concise natural phrasing. Never cut essential meaning or omit a dialogue turn just to meet a line-length target. Do not add speaker labels, timestamps, explanations, summaries, sound descriptions or quotation marks unless spoken. If a sentence clearly continues across the segment, translate the audible part naturally without pretending the missing audio was heard. OVERLAP HANDLING: this audio window may begin with up to half a second already heard in the previous window. Compare the opening audio/dialogue with Recent subtitle context. If the opening words are clearly the same dialogue already translated, do not output those words again; output only the genuinely new continuation. If the repeated portion is needed to understand grammar, use it internally but do not print it again. Do not remove a genuinely new short reply just because it resembles earlier wording. CONTEXT is only for names and continuity; never repeat previous subtitles. Return ONLY the translated subtitle lines. If the segment contains no intelligible speech, return exactly [NO_SPEECH]. Recent subtitle context: "+JSON.stringify(context);
-  const models=[...new Set([process.env.GEMINI_AUDIO_MODEL||"gemini-3.5-flash-lite","gemini-3.5-flash"])];
-  let response;
-  let model=models[0];
-  for(let i=0;i<models.length;i++) {
-    model=models[i];
+  // Prefer the model that has passed a live audio request, then fall back to
+  // stable audio-capable Gemini models if it times out or returns an empty result.
+  const models=[...new Set([process.env.GEMINI_AUDIO_MODEL||"gemini-3.5-flash-lite","gemini-2.5-flash","gemini-2.5-flash-lite"])];
+  let lastStatus=502;
+  let lastDetail="Gemini returned an empty audio translation";
+  for(const model of models) {
+    let response;
     try {
       response=await fetch("https://generativelanguage.googleapis.com/v1beta/models/"+model+":generateContent",{
         method:"POST",
@@ -61,25 +63,35 @@ export default async function handler(req,res) {
             {text:prompt},
             {inlineData:{mimeType:"audio/wav",data:wav.toString("base64")}}
           ]}],
-          generationConfig:{temperature:0.15,maxOutputTokens:384}
+          generationConfig:{temperature:0.1,maxOutputTokens:512}
         }),
         signal:AbortSignal.timeout(18000)
       });
     } catch {
-      if(i<models.length-1) continue;
-      return res.status(504).json({detail:"Gemini audio request timed out or could not connect"});
+      lastStatus=504;
+      lastDetail="Gemini audio request timed out or could not connect";
+      continue;
     }
-    // Try the next supported audio model when this model is retired, unavailable,
-    // rate-limited, or temporarily overloaded.
-    if(response.ok || ![404,429,503].includes(response.status) || i===models.length-1) break;
+    if(!response.ok) {
+      lastStatus=response.status;
+      const detail=await response.text().catch(()=>"");
+      lastDetail="Gemini audio request failed (HTTP "+response.status+"): "+detail.slice(0,160);
+      // Quota errors are unlikely to improve by switching models, but try one
+      // alternative because free-tier model availability can differ.
+      if([404,429,503].includes(response.status)) continue;
+      return res.status(502).json({detail:lastDetail});
+    }
+    const data=await response.json().catch(()=>({}));
+    const candidate=data?.candidates?.[0];
+    const translated=(candidate?.content?.parts||[]).map(p=>p.text||"").join("").trim();
+    if(translated==="[NO_SPEECH]")
+      return res.status(200).json({translated_text:"",speech_detected:false,model});
+    if(translated)
+      return res.status(200).json({translated_text:translated,speech_detected:true,model,target_language:target});
+    // Empty output is NOT treated as silence. Try the next model so spoken
+    // dialogue is not silently dropped by the Android subtitle pipeline.
+    lastStatus=502;
+    lastDetail="Gemini model "+model+" returned an empty result"+(candidate?.finishReason?" ("+candidate.finishReason+")":"");
   }
-  if(!response || !response.ok) {
-    const status=response?.status||502;
-    const detail=await response?.text().catch(()=>"")||"";
-    return res.status(status===429?429:502).json({detail:status===429?"Gemini audio quota/rate limit reached on available models":status===503?"Gemini audio models are temporarily overloaded":"Gemini audio request failed (HTTP "+status+"): "+detail.slice(0,180)});
-  }
-  const data=await response.json().catch(()=>({}));
-  const translated=(data?.candidates?.[0]?.content?.parts||[]).map(p=>p.text||"").join("").trim();
-  if(!translated||translated==="[NO_SPEECH]") return res.status(200).json({translated_text:"",speech_detected:false,model});
-  return res.status(200).json({translated_text:translated,speech_detected:true,model,target_language:target});
+  return res.status(lastStatus===504?504:502).json({detail:lastDetail+"; all configured audio models were tried"});
 }
