@@ -36,7 +36,23 @@ export async function translate(input) {
   if(!text||text.length>1800) return json({detail:"text must contain 1 to 1800 characters"},422);
   if(!targetCode||targetCode.length>32) return json({detail:"target_language is required"},422);
   const context=Array.isArray(input.recent_context)?input.recent_context.slice(-4).map(x=>String(x).slice(0,300)):[];
-  const prompt="You are a professional real-time subtitle translator. Translate the NEW subtitle into "+languageName(targetCode)+". The source language is "+languageName(sourceCode)+" if known; otherwise detect it automatically. Preserve meaning, tone, names and punctuation. Use natural concise spoken language. Return only the translation.\nRecent context: "+JSON.stringify(context)+"\nGlossary: "+JSON.stringify(input.glossary||{})+"\nNEW SUBTITLE: "+text;
+  const sourceHint=sourceCode && sourceCode.toLowerCase()!=="auto"
+    ? "The source-language hint is "+languageName(sourceCode)+"; verify it from the text and do not blindly trust a wrong hint."
+    : "Identify the source language from the supplied dialogue.";
+  const glossary=input.glossary && typeof input.glossary==="object" && !Array.isArray(input.glossary)
+    ? Object.fromEntries(Object.entries(input.glossary).slice(0,40).map(([k,v])=>[String(k).slice(0,80),String(v).slice(0,120)]))
+    : {};
+  const prompt=[
+    "ROLE: Senior native-language film subtitle adapter and dialogue editor.",
+    "Translate only the NEW SUBTITLE into "+languageName(targetCode)+". "+sourceHint,
+    "Write idiomatic, natural spoken dialogue that sounds authored by a skilled native speaker, not word-for-word translated. Preserve the complete meaning, intent, facts, names, numbers, tense, negation, point of view, relationships, politeness level and emotional tone.",
+    "Adapt idioms and humor naturally without changing their intent. Keep terminology and character names consistent with the recent context and glossary. Do not invent, explain, censor, embellish, summarize or omit meaningful content.",
+    "Make the subtitle concise and easy to read at a glance. Keep natural target-language punctuation and orthography. Use at most two balanced lines when a line break is needed; do not force English character limits onto CJK or other writing systems.",
+    "Return only the final translated subtitle text. No labels, quotation marks, markdown, alternatives or commentary.",
+    "RECENT DIALOGUE CONTEXT (oldest to newest): "+JSON.stringify(context),
+    "GLOSSARY: "+JSON.stringify(glossary),
+    "NEW SUBTITLE: "+text
+  ].join("\\n");
   const model=process.env.GEMINI_MODEL||"gemini-2.5-flash-lite";
   let response;
   try {
