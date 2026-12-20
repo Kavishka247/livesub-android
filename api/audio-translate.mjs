@@ -20,7 +20,6 @@ export default async function handler(req,res){
     const asr=await post(whisper,"/transcribe",key,{audio_base64:input.audio_base64,source_language:input.source_language||"auto"},50000);
     if(asr.status<200||asr.status>=300) return res.status(asr.status).json({detail:"Whisper host failed",stage:"whisper",upstream:asr.data});
     if(!asr.data.transcript) return res.status(200).json({translated_text:"",transcript:"",source_language:asr.data.source_language||"und",speech_detected:false,translation_mode:"split_whisper_madlad"});
-    const mt=await post(translator,"/translate",{},{},1000).catch(()=>null);
     const translated=await post(translator,"/translate",key,{text:asr.data.transcript,target_language:input.target_language,source_language:asr.data.source_language,recent_context:input.recent_context||[]},50000);
     if(translated.status<200||translated.status>=300) return res.status(translated.status).json({detail:"MADLAD host failed",stage:"translation",upstream:translated.data,transcript:asr.data.transcript,source_language:asr.data.source_language});
     return res.status(200).json({...translated.data,transcript:asr.data.transcript,source_language:asr.data.source_language,speech_detected:true,translation_mode:"split_whisper_madlad"});
