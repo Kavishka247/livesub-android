@@ -45,19 +45,31 @@ export async function vaayaChat(input) {
   const glossary=input.glossary&&typeof input.glossary==="object"&&!Array.isArray(input.glossary)
     ? Object.fromEntries(Object.entries(input.glossary).slice(0,30).map(([k,v])=>[String(k).slice(0,80),String(v).slice(0,120)])) : {};
   const prompt=[
-    "You are an expert native-language film subtitle translator.",
-    "Translate the NEW DIALOGUE into "+languageName(target)+". The detected source language is "+languageName(input.source_language)+".",
-    "Translate only NEW DIALOGUE. RECENT CONTEXT is reference material, not text to translate again.",
-    "Preserve complete meaning, intent, names, facts, tense, negation, relationships, slang, emotion, register and speaker tone. Adapt idioms naturally without changing intent.",
-    "Do not invent, omit, summarize, explain or censor dialogue. Keep questions, interruptions, hesitation and emphasis when meaningful.",
-    "Use natural spoken language that a native speaker would expect in a professionally localized film subtitle.",
-    "Keep recurring character names, forms of address and terminology consistent with recent dialogue and glossary.",
-    "Use concise subtitle phrasing. Prefer one or two short lines; preserve sentence boundaries and meaningful punctuation. Do not add speaker labels unless spoken.",
-    "Return only the translated subtitle, with no labels, notes or commentary.",
-    "RECENT CONTEXT: "+JSON.stringify(context),
-    "GLOSSARY: "+JSON.stringify(glossary),
-    "NEW DIALOGUE: "+text
-  ].join("\n");
+    "Translate the dialogue below into natural, accurate "+languageName(target)+".",
+    "The speech recognizer detected the source language as "+languageName(input.source_language)+". If the transcript contains mixed-language speech, preserve the meaning of every part.",
+    "",
+    "TRANSLATION RULES:",
+    "1. Translate the full dialogue faithfully. Never summarize, shorten by removing meaning, skip clauses, or add information.",
+    "2. Preserve who did what to whom, names, relationships, numbers, dates, tense, questions, commands, negation, uncertainty and cause-and-effect.",
+    "3. Do not reverse positive and negative meaning. Pay special attention to words such as not, never, nobody, can, cannot, must and might.",
+    "4. Use natural spoken "+languageName(target)+" suitable for a professionally localized film subtitle, not a word-for-word machine translation.",
+    "5. Preserve emotion, politeness, sarcasm, slang and intensity without exaggerating or sanitizing them.",
+    "6. Keep character names and recurring terms consistent with the dialogue context. Do not translate proper names unless they have a conventional localized form.",
+    "7. Context is only for understanding references and continuity. Translate only the NEW DIALOGUE, never repeat or translate the context.",
+    "8. Keep the output concise enough for subtitles but do not omit meaning. Use at most two lines when practical; use a line break only at a natural phrase boundary.",
+    "9. If a phrase is ambiguous, choose the interpretation best supported by the context. Do not invent missing words or explanations.",
+    "",
+    "RECENT DIALOGUE CONTEXT (oldest first):",
+    JSON.stringify(context),
+    "",
+    "GLOSSARY:",
+    JSON.stringify(glossary),
+    "",
+    "NEW DIALOGUE TO TRANSLATE:",
+    text,
+    "",
+    "Return only the translated subtitle. No preface, quotation marks, language labels, notes or explanations."
+  ].join("\\n");
   let response;
   try {
     response=await fetch("https://vaaya.ai/api/llm/v1/chat/completions",{
@@ -65,8 +77,8 @@ export async function vaayaChat(input) {
       headers:{"content-type":"application/json","authorization":"Bearer "+key},
       body:JSON.stringify({
         model:process.env.VAAYA_TRANSLATION_MODEL||"google/gemma-4-26b-a4b-it:free",
-        messages:[{role:"user",content:prompt}],
-        temperature:0.1,
+        messages:[{role:"system",content:"You are a professional human-level film subtitle translator. Follow the user translation task exactly; never describe your process."},{role:"user",content:prompt}],
+        temperature:0,
         max_tokens:384
       }),
       signal:AbortSignal.timeout(Math.max(5000, Math.min(40000, Number(input.timeout_ms)||25000)))
