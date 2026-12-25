@@ -8,9 +8,9 @@ export function removeLeadingOverlap(transcript, recentContext) {
   const contexts = Array.isArray(recentContext) ? recentContext : [];
   const last = contexts.slice(-1)[0];
   if (!last) return current;
-  const sourceLine = String(last).match(/(?:^|\\n)Source:\\s*([^\\n]+)/i)?.[1] || "";
+  const sourceLine = String(last).match(/(?:^|\n)Source:\s*([^\n]+)/i)?.[1] || "";
   if (!sourceLine) return current;
-  const tokenize = (value) => [...String(value).matchAll(/[\\p{L}\\p{N}]+(?:['’][\\p{L}]+)?/gu)];
+  const tokenize = (value) => [...String(value).matchAll(/[\p{L}\p{N}]+(?:['’][\p{L}]+)?/gu)];
   const previousTokens = tokenize(sourceLine);
   const currentTokens = tokenize(current);
   const max = Math.min(14, previousTokens.length, currentTokens.length);
@@ -25,7 +25,7 @@ export function removeLeadingOverlap(transcript, recentContext) {
   }
   if (!overlap) return current;
   const end = currentTokens[overlap - 1].index + currentTokens[overlap - 1][0].length;
-  const cleaned = current.slice(end).replace(/^[\\s,.;:!?—-]+/, "").trim();
+  const cleaned = current.slice(end).replace(/^[\s,.;:!?—-]+/, "").trim();
   return cleaned || "";
 }
 
