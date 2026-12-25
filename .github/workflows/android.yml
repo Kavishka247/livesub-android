@@ -34,6 +34,8 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: "22"
+      - name: Check real-audio test runner syntax
+        run: node --check scripts/audio-translation-test.mjs
       - name: Run audio overlap regression tests
         run: node --test api/audio-overlap.test.mjs
       - name: Bundle Cloudflare Worker without deploying
