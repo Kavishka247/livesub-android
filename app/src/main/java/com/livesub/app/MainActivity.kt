@@ -28,7 +28,7 @@ class MainActivity : Activity() {
         "Czech" to "cs-CZ", "Romanian" to "ro-RO", "Hungarian" to "hu-HU",
         "Bulgarian" to "bg-BG", "Croatian" to "hr-HR", "Serbian" to "sr-RS",
         "Slovak" to "sk-SK", "Marathi" to "mr-IN", "Gujarati" to "gu-IN",
-        "Kannada" to "kn-IN", "Telugu" to "te-IN",         "Afrikaans" to "af-ZA", "Amharic" to "am-ET", "Asturian" to "ast-ES",
+        "Kannada" to "kn-IN", "Telugu" to "te-IN", "Malayalam" to "ml-IN",         "Afrikaans" to "af-ZA", "Amharic" to "am-ET", "Asturian" to "ast-ES",
         "Azerbaijani" to "az-AZ", "Bashkir" to "ba-RU", "Belarusian" to "be-BY",
         "Bosnian" to "bs-BA", "Breton" to "br-FR", "Catalan" to "ca-ES",
         "Cebuano" to "ceb-PH", "Welsh" to "cy-GB", "Estonian" to "et-EE",
