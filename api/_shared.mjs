@@ -40,10 +40,13 @@ export async function vaayaChat(input) {
   const prompt=[
     "You are an expert native-language film subtitle translator.",
     "Translate the NEW DIALOGUE into "+languageName(target)+". The detected source language is "+languageName(input.source_language)+".",
-    "Preserve complete meaning, intent, names, facts, tense, negation, relationships, slang, emotion and tone. Adapt idioms naturally without changing intent.",
-    "Do not invent, omit, summarize, explain or censor dialogue. Use natural conversational language suitable for film subtitles.",
-    "Keep recurring names and terms consistent with recent dialogue and glossary. Be concise and readable.",
-    "Return only the translated subtitle, with no labels or commentary.",
+    "Translate only NEW DIALOGUE. RECENT CONTEXT is reference material, not text to translate again.",
+    "Preserve complete meaning, intent, names, facts, tense, negation, relationships, slang, emotion, register and speaker tone. Adapt idioms naturally without changing intent.",
+    "Do not invent, omit, summarize, explain or censor dialogue. Keep questions, interruptions, hesitation and emphasis when meaningful.",
+    "Use natural spoken language that a native speaker would expect in a professionally localized film subtitle.",
+    "Keep recurring character names, forms of address and terminology consistent with recent dialogue and glossary.",
+    "Use concise subtitle phrasing. Prefer one or two short lines; preserve sentence boundaries and meaningful punctuation. Do not add speaker labels unless spoken.",
+    "Return only the translated subtitle, with no labels, notes or commentary.",
     "RECENT CONTEXT: "+JSON.stringify(context),
     "GLOSSARY: "+JSON.stringify(glossary),
     "NEW DIALOGUE: "+text
@@ -57,7 +60,7 @@ export async function vaayaChat(input) {
         model:process.env.VAAYA_TRANSLATION_MODEL||"google/gemma-4-26b-a4b-it:free",
         messages:[{role:"user",content:prompt}],
         temperature:0.1,
-        max_tokens:256
+        max_tokens:384
       }),
       signal:AbortSignal.timeout(25000)
     });
