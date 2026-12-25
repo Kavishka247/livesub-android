@@ -1,0 +1,49 @@
+name: LiveSub real-video Android emulator test
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  real-video-overlay:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+      - name: Build LiveSub APK
+        run: gradle assembleDebug --no-daemon
+      - name: Run LiveSub with a real video on Android emulator
+        uses: reactivecircus/android-emulator-runner@v2
+        env:
+          LIVESUB_API_KEY: ${{ secrets.LIVESUB_API_KEY }}
+          LIVESUB_SERVER_URL: https://livesub-translation.vercel.app/api
+          VIDEO_TEST_URL: https://storage.googleapis.com/gtv-videos-bucket/sample/BigBuckBunny.mp4
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          profile: pixel_2
+          disable-animations: true
+          script: |
+            chmod +x scripts/android-emulator-video-test.sh
+            scripts/android-emulator-video-test.sh app/build/outputs/apk/debug/app-debug.apk
+      - name: Upload emulator evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: livesub-real-video-emulator-evidence
+          path: ${{ runner.temp }}/livesub-emulator-test/
+          if-no-files-found: ignore
+          retention-days: 7
