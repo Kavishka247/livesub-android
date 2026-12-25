@@ -42,7 +42,7 @@ jobs:
 
   android-build:
     runs-on: ubuntu-latest
-    needs: backend-tests
+    needs: [backend-tests, worker-build]
     steps:
       - name: Checkout source
         uses: actions/checkout@v4
