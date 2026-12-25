@@ -4,7 +4,7 @@ set -euo pipefail
 APK="${1:?APK path required}"
 API_KEY="${LIVESUB_API_KEY:?GitHub Actions secret LIVESUB_API_KEY is required}"
 SERVER="${LIVESUB_SERVER_URL:-https://livesub-translation.vercel.app/api}"
-VIDEO_URL="${VIDEO_TEST_URL:-https://storage.googleapis.com/gtv-videos-bucket/sample/BigBuckBunny.mp4}"
+VIDEO_URL="${VIDEO_TEST_URL:-https://diffio.ai/media/press/remove-background-noise-from-outdoor-interview-video_editorial_30s.mp4?v=ea8d8aab33}"
 PKG="com.livesub.app"
 OUT="${RUNNER_TEMP:-/tmp}/livesub-emulator-test"
 mkdir -p "$OUT"
@@ -64,7 +64,7 @@ if [ "${#FIELDS[@]}" -lt 2 ]; then echo "Could not find server/key fields in Liv
 read -r x y <<< "${FIELDS[0]}"; adb shell input tap "$x" "$y"; type_text "$SERVER"
 read -r x y <<< "${FIELDS[1]}"; adb shell input tap "$x" "$y"; type_text "$API_KEY"
 tap_text "Save"
-tap_text "Translate audio from video apps"
+adb shell input swipe 520 850 520 250 450 || true\nadb shell input swipe 520 850 520 250 450 || true\ntap_text "Translate audio from video apps"
 tap_text "Allow and continue"
 
 # Approve Android's one-session playback-capture prompt.
@@ -87,7 +87,7 @@ adb pull /sdcard/livesub-test.png "$OUT/livesub-emulator.png" >/dev/null
 # Require a visible LiveSub overlay and a translated subtitle, not merely a successful APK install.
 dump_ui
 cp "$OUT/ui.xml" "$OUT/final-ui.xml" || true
-if ! grep -qi "LiveSub" "$OUT/windows.txt"; then
+if ! grep -qi "com.livesub.app" "$OUT/windows.txt"; then
   echo "FAIL: LiveSub overlay window was not found." | tee "$OUT/result.txt"
   exit 1
 fi
