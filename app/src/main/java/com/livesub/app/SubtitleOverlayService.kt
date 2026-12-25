@@ -371,7 +371,7 @@ class SubtitleOverlayService : Service() {
                     }
                 } catch (e: Exception) {
                     if (playbackCaptureActive)
-                        mainHandler.post { showText("Audio stream stopped: ${e.message ?: "capture error"}") }
+                        mainHandler.post { showText("Audio capture interrupted. Restart playback capture.") }
                 } finally {
                     // Send the final partial window when it contains at least 0.5 s
                     // of speech audio; otherwise the end of every session is lost.
@@ -420,7 +420,7 @@ class SubtitleOverlayService : Service() {
                 }
             }.onFailure { error ->
                 mainHandler.post {
-                    if (sessionId == playbackSessionId) showText("LiveSub audio translation: ${error.message ?: "request failed"}")
+                    if (sessionId == playbackSessionId) showText("Translation connection error. Waiting for the next audio segment…")
                 }
             }
         }
@@ -469,7 +469,7 @@ class SubtitleOverlayService : Service() {
                         showText(SubtitleContextMemory.formatForOverlay(translated))
                     }
                 }.onFailure { error ->
-                    showText("LiveSub translation: ${error.message ?: "request failed"}")
+                    showText("Translation unavailable. Waiting for the next sentence…")
                 }
             }
         }
