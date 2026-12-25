@@ -75,9 +75,9 @@ object AudioChunkTranslationClient {
 
     private val requests = ThreadPoolExecutor(
         1, 1, 0L, TimeUnit.MILLISECONDS,
-        // Keep the backlog short. Older queued audio is skipped rather than
-        // displaying subtitles for a scene that has already moved on.
-        LinkedBlockingQueue<Runnable>(2),
+        // Preserve current-session dialogue in FIFO order during brief server slowdowns.
+        // A larger bounded queue avoids dropping several consecutive speech windows.
+        LinkedBlockingQueue<Runnable>(8),
         { task -> Thread(task, "LiveSubAudioSubtitle").apply { isDaemon = true } },
         ThreadPoolExecutor.AbortPolicy()
     )
@@ -93,13 +93,11 @@ object AudioChunkTranslationClient {
         callback: (Result<AudioSubtitleResult>) -> Unit
     ) {
         val requestId = sequence.getAndIncrement()
-        val queuedAtNanos = System.nanoTime()
-        try {
+                try {
         requests.execute {
             var connection: HttpURLConnection? = null
             try {
-                if (!sessionIsCurrent() ||
-                    System.nanoTime() - queuedAtNanos > TimeUnit.SECONDS.toNanos(5)) {
+                if (!sessionIsCurrent()) {
                     deliverInOrder(
                         requestId, callback,
                         Result.failure(IllegalStateException("Skipped old audio; waiting for current dialogue."))
