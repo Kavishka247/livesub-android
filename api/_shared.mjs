@@ -1,3 +1,4 @@
+import {timingSafeEqual} from "node:crypto";
 const LANGUAGES = {
   af:"Afrikaans", am:"Amharic", ar:"Arabic", az:"Azerbaijani", bn:"Bengali", bs:"Bosnian", bg:"Bulgarian",
   my:"Burmese", ca:"Catalan", zh:"Chinese", hr:"Croatian", cs:"Czech", da:"Danish", nl:"Dutch", en:"English",
@@ -19,7 +20,7 @@ export function authorized(req) {
   const supplied=req?.headers?.get?.("x-api-key")||"";
   if(!expected||!supplied) return false;
   const a=Buffer.from(expected), b=Buffer.from(supplied);
-  return a.length===b.length && a.length>0 && require("node:crypto").timingSafeEqual(a,b);
+  return a.length===b.length && a.length>0 && timingSafeEqual(a,b);
 }
 
 function languageName(code) {
