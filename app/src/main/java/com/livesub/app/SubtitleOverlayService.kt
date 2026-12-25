@@ -18,6 +18,7 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import android.util.Log
 import android.os.ParcelFileDescriptor
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
@@ -393,6 +394,7 @@ class SubtitleOverlayService : Service() {
     }
 
     private fun submitAudioChunk(audioChunk: ByteArray, endpoint: String, apiKey: String, sessionId: Long) {
+        Log.i("LiveSubTest", "Audio chunk submitted bytes=${audioChunk.size} session=$sessionId")
         AudioChunkTranslationClient.translateAudio(
             endpoint, apiKey, audioChunk, targetLocale,
             { sourceLocale },
@@ -412,13 +414,15 @@ class SubtitleOverlayService : Service() {
                         speechLanguageDetected = true
                     }
                     contextMemory.remember(sourceText, translated)
+                    Log.i("LiveSubTest", "Translated subtitle source=${subtitleResult.sourceLanguage} transcript=${sourceText.take(220)} translation=${translated.take(300)}")
                     mainHandler.post {
                         if (sessionId == playbackSessionId) {
                             showText(SubtitleContextMemory.formatForOverlay(translated))
                         }
                     }
                 }
-            }.onFailure {
+            }.onFailure { error ->
+                Log.w("LiveSubTest", "Audio translation request failed: ${error.message ?: error.javaClass.simpleName}")
                 // Do not replace subtitles with a large technical error message.
                 // Keep the last valid subtitle visible; the next audio window
                 // will retry automatically through the normal capture pipeline.
