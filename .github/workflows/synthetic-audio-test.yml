@@ -1,6 +1,11 @@
 name: LiveSub synthetic speech pipeline test
 
 on:
+  push:
+    branches: [main]
+    paths:
+      - 'scripts/audio-translation-test.mjs'
+      - '.github/workflows/synthetic-audio-test.yml'
   workflow_dispatch:
     inputs:
       target_language:
