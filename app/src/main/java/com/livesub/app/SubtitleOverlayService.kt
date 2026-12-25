@@ -336,11 +336,10 @@ class SubtitleOverlayService : Service() {
 
             playbackThread = Thread({
                 val readBuffer = ByteArray(4096)
-                // Longer windows preserve more complete dialogue for Whisper and
-                // the context-aware subtitle translator. A short overlap protects
-                // words that cross a chunk boundary without replaying much old audio.
-                val chunkSize = (SAMPLE_RATE * 2 * 4.0).toInt()
-                val overlapBytes = (SAMPLE_RATE * 2 * 0.65).toInt()
+                // Start the first Whisper request quickly, then retain a small
+                // overlap so words crossing a window boundary are not clipped.
+                val chunkSize = (SAMPLE_RATE * 2 * 2.2).toInt()
+                val overlapBytes = (SAMPLE_RATE * 2 * 0.35).toInt()
                 val chunk = ByteArray(chunkSize)
                 var filled = 0
                 try {
@@ -393,8 +392,12 @@ class SubtitleOverlayService : Service() {
         AudioChunkTranslationClient.translateAudio(
             endpoint, apiKey, audioChunk, targetLocale,
             { sourceLocale },
-            { contextMemory.recentDialoguePairs() }
+            { contextMemory.recentDialoguePairs() },
+            { sessionId == playbackSessionId }
         ) { result ->
+            // A response from a previous movie/session must never alter the
+            // current language choice, dialogue memory, or visible subtitle.
+            if (sessionId != playbackSessionId) return@translateAudio
             result.onSuccess { subtitleResult ->
                 val translated = subtitleResult.translatedText
                 if (translated.isNotBlank()) {
