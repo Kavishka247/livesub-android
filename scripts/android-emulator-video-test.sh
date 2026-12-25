@@ -34,7 +34,7 @@ for node in root.iter("node"):
     if needle in text and node.attrib.get("clickable")=="true":
         b=node.attrib.get("bounds","")
         import re
-        m=re.fullmatch(r"\\[(\\d+),(\\d+)\\]\\[(\\d+),(\\d+)\\]",b)
+        m=re.fullmatch(r"\[(\d+),(\d+)\]\\[(\d+),(\d+)\]",b)
         if m:
             x1,y1,x2,y2=map(int,m.groups())
             print((x1+x2)//2,(y1+y2)//2)
@@ -55,7 +55,7 @@ import sys,xml.etree.ElementTree as ET,re
 root=ET.parse(sys.argv[1]).getroot()
 for n in root.iter("node"):
  if n.attrib.get("class","").endswith("EditText"):
-  m=re.fullmatch(r"\\[(\\d+),(\\d+)\\]\\[(\\d+),(\\d+)\\]",n.attrib.get("bounds",""))
+  m=re.fullmatch(r"\[(\d+),(\d+)\]\\[(\d+),(\d+)\]",n.attrib.get("bounds",""))
   if m:
    a,b,c,d=map(int,m.groups()); print((a+c)//2,(b+d)//2)
 PY
