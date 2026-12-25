@@ -50,6 +50,8 @@ class MainActivity : Activity() {
         "Persian" to "fa-IR"
     )
     private lateinit var target: Spinner
+    private lateinit var source: Spinner
+    private val sourceOptions by lazy { listOf("Auto detect" to "auto") + langs }
     private lateinit var status: TextView
     private var onlineTranslationAllowed = false
     private val settings by lazy { getSharedPreferences("livesub_settings", MODE_PRIVATE) }
@@ -75,7 +77,18 @@ class MainActivity : Activity() {
             TextView(this).apply { text=s; textSize=size; setTextColor(color); setPadding(0, dp(8), 0, dp(8)) }
         root.addView(text("LiveSub", 30f))
         root.addView(text("Floating live subtitles & translation", 15f, 0xFFB8C7DC.toInt()))
-        root.addView(text("Spoken language: Automatic detection", 14f, 0xFF8FE3B0.toInt()))
+        root.addView(text("Spoken language", 14f))
+        source = Spinner(this)
+        root.addView(source)
+        source.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, sourceOptions.map { it.first })
+        val savedSource = settings.getString("source_locale", "auto")
+        source.setSelection(sourceOptions.indexOfFirst { it.second == savedSource }.coerceAtLeast(0))
+        source.onItemSelectedListener = object : android.widget.AdapterView.OnItemSelectedListener {
+            override fun onNothingSelected(parent: android.widget.AdapterView<*>?) = Unit
+            override fun onItemSelected(parent: android.widget.AdapterView<*>?, view: android.view.View?, position: Int, id: Long) {
+                settings.edit().putString("source_locale", sourceOptions[position].second).apply()
+            }
+        }
         root.addView(text("Translate into", 14f))
         target = Spinner(this)
         root.addView(target)
@@ -159,7 +172,7 @@ class MainActivity : Activity() {
 
     private fun selectedServiceIntent(action: String) = Intent(this, SubtitleOverlayService::class.java).apply {
         this.action = action
-        putExtra(SubtitleOverlayService.EXTRA_SOURCE, "auto")
+        putExtra(SubtitleOverlayService.EXTRA_SOURCE, sourceOptions[source.selectedItemPosition].second)
         putExtra(SubtitleOverlayService.EXTRA_TARGET, langs[target.selectedItemPosition].second)
         putExtra(SubtitleOverlayService.EXTRA_ALLOW_ONLINE_TRANSLATION, onlineTranslationAllowed)
     }
