@@ -108,8 +108,11 @@ object SelfHostedTranslationClient {
                     error(if (detail.isNotBlank()) "AI server HTTP $status: $detail" else "AI server returned HTTP $status")
                 }
                 val json = JSONObject(response)
-                if (!json.optBoolean("ready", false)) error("AI server is reachable, but its translation model is not ready")
-                callback(Result.success("LiveSub server is reachable and AI provider configuration is present. This check does not verify your API key or live model inference; start an audio translation to test both."))
+                if (!json.optBoolean("ready", false)) error("AI server is reachable, but AI provider configuration is missing")
+                if (!json.optBoolean("client_key_valid", false)) {
+                    error("The LiveSub API key saved on this phone does not match the server's LIVESUB_API_KEY.")
+                }
+                callback(Result.success("LiveSub server and app API key are connected. A live audio request is still required to verify Whisper and translation inference."))
             } catch (error: Exception) {
                 callback(Result.failure(error))
             } finally {
