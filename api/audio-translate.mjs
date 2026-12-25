@@ -1,5 +1,34 @@
 import {authorized, vaayaChat} from "./_shared.mjs";
 
+// Audio windows intentionally overlap so Whisper does not cut words at chunk
+// boundaries. Remove a repeated leading phrase before translation to avoid
+// showing the same dialogue twice in consecutive subtitle cues.
+function removeLeadingOverlap(transcript, recentContext) {
+  const current = String(transcript || "");
+  const contexts = Array.isArray(recentContext) ? recentContext : [];
+  const last = contexts.slice(-1)[0];
+  if (!last) return current;
+  const sourceLine = String(last).match(/(?:^|\\n)Source:\\s*([^\\n]+)/i)?.[1] || "";
+  if (!sourceLine) return current;
+  const tokenize = (value) => [...String(value).matchAll(/[\\p{L}\\p{N}]+(?:['’][\\p{L}]+)?/gu)];
+  const previousTokens = tokenize(sourceLine);
+  const currentTokens = tokenize(current);
+  const max = Math.min(14, previousTokens.length, currentTokens.length);
+  let overlap = 0;
+  for (let size = max; size >= 3; size--) {
+    const a = previousTokens.slice(-size).map(m => m[0].toLocaleLowerCase());
+    const b = currentTokens.slice(0, size).map(m => m[0].toLocaleLowerCase());
+    if (a.every((word, index) => word === b[index])) {
+      overlap = size;
+      break;
+    }
+  }
+  if (!overlap) return current;
+  const end = currentTokens[overlap - 1].index + currentTokens[overlap - 1][0].length;
+  const cleaned = current.slice(end).replace(/^[\\s,.;:!?—-]+/, "").trim();
+  return cleaned || "";
+}
+
 function wavFromPcm16(pcm, sampleRate=16000) {
   const header=Buffer.alloc(44);
   header.write("RIFF",0); header.writeUInt32LE(36+pcm.length,4); header.write("WAVE",8);
@@ -36,18 +65,21 @@ export default async function handler(req,res){
     });
     const asr=await asrResponse.json().catch(()=>({}));
     if(!asrResponse.ok) return res.status(asrResponse.status).json({detail:asr?.error?.message||asr?.detail||"Vaaya Whisper transcription failed",stage:"whisper"});
-    const transcript=String(asr.text||"").trim();
+    const rawTranscript=String(asr.text||"").trim();
     const source=(String(asr.language||input.source_language||"und").toLowerCase().slice(0,8));
-    if(!transcript) return res.status(200).json({translated_text:"",transcript:"",source_language:source,speech_detected:false,translation_mode:"vaaya_whisper_plus_gemma"});
+    if(!rawTranscript) return res.status(200).json({translated_text:"",transcript:"",source_language:source,speech_detected:false,translation_mode:"vaaya_whisper_plus_gemma"});
+    const recentContext=Array.isArray(input.recent_context)?input.recent_context.slice(-6):[];
+    const transcript=removeLeadingOverlap(rawTranscript,recentContext);
+    if(!transcript) return res.status(200).json({translated_text:"",transcript:"",raw_transcript:rawTranscript,source_language:source,speech_detected:false,duplicate_overlap:true,translation_mode:"vaaya_whisper_plus_gemma"});
     const translated=await vaayaChat({
       text:transcript,
       target_language:input.target_language,
       source_language:source,
-      recent_context:Array.isArray(input.recent_context)?input.recent_context.slice(-6):[],
+      recent_context:recentContext,
       glossary:input.glossary||{}
     });
     if(!translated.ok) return res.status(translated.status).json({...translated.data,stage:"translation",transcript,source_language:source});
-    return res.status(200).json({...translated.data,transcript,source_language:source,speech_detected:true,translation_mode:"vaaya_whisper_plus_gemma",asr_segments:asr.segments||[]});
+    return res.status(200).json({...translated.data,transcript,raw_transcript:rawTranscript,source_language:source,speech_detected:true,translation_mode:"vaaya_whisper_plus_gemma",asr_segments:asr.segments||[]});
   }catch(error){
     return res.status(504).json({detail:error?.name==="TimeoutError"?"Vaaya audio request timed out":"Could not reach Vaaya audio/translation service"});
   }
