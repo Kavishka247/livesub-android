@@ -62,6 +62,8 @@ export default async function handler(req,res){
     const form=new FormData();
     form.append("model","whisper-1");
     form.append("response_format","verbose_json");
+    const requestedSource=String(input.source_language||"auto").trim().toLowerCase().split("-")[0];
+    if(requestedSource && requestedSource!=="auto" && requestedSource!=="und") form.append("language",requestedSource);
     form.append("file",new Blob([wav],{type:"audio/wav"}),"livesub-chunk.wav");
     const asrResponse=await fetch("https://vaaya.ai/api/llm/v1/audio/transcriptions",{
       method:"POST",
@@ -72,7 +74,7 @@ export default async function handler(req,res){
     const asr=await asrResponse.json().catch(()=>({}));
     if(!asrResponse.ok) return res.status(asrResponse.status).json({detail:asr?.error?.message||asr?.detail||"Vaaya Whisper transcription failed",stage:"whisper"});
     const rawTranscript=String(asr.text||"").trim();
-    const source=(String(asr.language||input.source_language||"und").toLowerCase().slice(0,8));
+    const source=(requestedSource && requestedSource!=="auto" && requestedSource!=="und" ? requestedSource : String(asr.language||"und").toLowerCase().slice(0,8));
     if(!rawTranscript) return res.status(200).json({translated_text:"",transcript:"",source_language:source,speech_detected:false,translation_mode:"vaaya_whisper_plus_gemma"});
     const recentContext=Array.isArray(input.recent_context)?input.recent_context.slice(-6):[];
     const transcript=removeLeadingOverlap(rawTranscript,recentContext);
