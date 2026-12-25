@@ -1,3 +1,5 @@
+import {authorized} from "./_shared.mjs";
+
 export default async function handler(req,res){
   if(req.method!=="GET") return res.status(405).json({detail:"Method not allowed"});
   // Public, read-only health status: exposes configuration state only, never secrets.
@@ -5,6 +7,7 @@ export default async function handler(req,res){
   return res.status(vaaya?200:503).json({
     status:vaaya?"configured":"needs_api_key",
     ready:vaaya,
+    client_key_valid:authorized(req),
     translation_mode:"vaaya_whisper_plus_gemma",
     services:{
       whisper:{provider:"Vaaya Whisper Large v3 Turbo",configured:vaaya},
