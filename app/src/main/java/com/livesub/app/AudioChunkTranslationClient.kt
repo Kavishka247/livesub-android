@@ -22,8 +22,9 @@ data class AudioSubtitleResult(
 
 /** Sends short 16 kHz mono PCM chunks to Vercel for direct translated subtitle generation. */
 object AudioChunkTranslationClient {
-    // Two workers prevent a slow model response from building an ever-growing
-    // audio backlog. Results are still delivered to the UI in capture order.
+    // One worker preserves dialogue context: each completed translation updates
+    // SubtitleContextMemory before the next audio window snapshots recent context.
+    // A bounded queue absorbs short inference slowdowns without unbounded memory use.
     private val sequence = AtomicLong(0L)
     private val deliveryLock = Any()
     private val completed = TreeMap<Long, Pair<(Result<AudioSubtitleResult>) -> Unit, Result<AudioSubtitleResult>>>()
@@ -45,11 +46,10 @@ object AudioChunkTranslationClient {
     }
 
     private val requests = ThreadPoolExecutor(
-        2, 2, 0L, TimeUnit.MILLISECONDS,
-        // Bound pending work: if Gemini is slower than playback, an unbounded
-        // queue turns a live subtitle stream into subtitles for old audio.
-        // Two in-flight requests plus two waiting chunks cap stale backlog.
-        LinkedBlockingQueue<Runnable>(2),
+        1, 1, 0L, TimeUnit.MILLISECONDS,
+        // Keep up to eight waiting windows (about 27 seconds of captured audio)
+        // so brief Whisper/translation latency spikes do not discard dialogue.
+        LinkedBlockingQueue<Runnable>(8),
         { task -> Thread(task, "LiveSubAudioSubtitle").apply { isDaemon = true } },
         ThreadPoolExecutor.AbortPolicy()
     )
