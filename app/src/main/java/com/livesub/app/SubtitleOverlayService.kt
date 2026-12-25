@@ -352,32 +352,7 @@ class SubtitleOverlayService : Service() {
                                 filled += copy
                                 offset += copy
                                 if (filled == chunkSize) {
-                                    val audioChunk = chunk.copyOf()
-                                    AudioChunkTranslationClient.translateAudio(
-                                        endpoint, apiKey, audioChunk, targetLocale,
-                                        { sourceLocale },
-                                        { contextMemory.recentDialoguePairs() }
-                                    ) { result ->
-                                        result.onSuccess { subtitleResult ->
-                                            val translated = subtitleResult.translatedText
-                                            if (translated.isNotBlank()) {
-                                                val sourceText = subtitleResult.transcript.ifBlank { translated }
-                                                val detectedSource = subtitleResult.sourceLanguage.substringBefore("-").lowercase()
-                                                if (autoDetectSource && sourceLocale == "auto" && detectedSource.isNotBlank() && detectedSource != "und") {
-                                                    sourceLocale = detectedSource
-                                                    speechLanguageDetected = true
-                                                }
-                                                contextMemory.remember(sourceText, translated)
-                                                mainHandler.post {
-                                                    showText(SubtitleContextMemory.formatForOverlay(translated))
-                                                }
-                                            }
-                                        }.onFailure { error ->
-                                            mainHandler.post {
-                                                showText("LiveSub audio translation: ${error.message ?: "request failed"}")
-                                            }
-                                        }
-                                    }
+                                    submitAudioChunk(chunk.copyOf(), endpoint, apiKey)
                                     System.arraycopy(
                                         chunk, chunkSize - overlapBytes, chunk, 0, overlapBytes
                                     )
@@ -392,6 +367,11 @@ class SubtitleOverlayService : Service() {
                     if (playbackCaptureActive)
                         mainHandler.post { showText("Audio stream stopped: ${e.message ?: "capture error"}") }
                 } finally {
+                    // Send the final partial window when it contains at least 0.5 s
+                    // of speech audio; otherwise the end of every session is lost.
+                    if (filled >= SAMPLE_RATE) {
+                        submitAudioChunk(chunk.copyOf(filled), endpoint, apiKey)
+                    }
                     playbackCaptureActive = false
                     try { record.stop() } catch (_: Exception) {}
                     try { record.release() } catch (_: Exception) {}
@@ -403,6 +383,36 @@ class SubtitleOverlayService : Service() {
             showText("Could not start internal audio: ${e.message ?: "unsupported device"}")
             stopPlaybackCapture()
             stopSelf()
+        }
+    }
+
+    private fun submitAudioChunk(audioChunk: ByteArray, endpoint: String, apiKey: String) {
+        AudioChunkTranslationClient.translateAudio(
+            endpoint, apiKey, audioChunk, targetLocale,
+            { sourceLocale },
+            { contextMemory.recentDialoguePairs() }
+        ) { result ->
+            result.onSuccess { subtitleResult ->
+                val translated = subtitleResult.translatedText
+                if (translated.isNotBlank()) {
+                    val sourceText = subtitleResult.transcript.ifBlank { translated }
+                    val detectedSource = subtitleResult.sourceLanguage.substringBefore("-").lowercase()
+                    if (autoDetectSource && sourceLocale == "auto" && detectedSource.isNotBlank() && detectedSource != "und") {
+                        sourceLocale = detectedSource
+                        speechLanguageDetected = true
+                    }
+                    contextMemory.remember(sourceText, translated)
+                    mainHandler.post {
+                        if (playbackCaptureActive || !active) {
+                            showText(SubtitleContextMemory.formatForOverlay(translated))
+                        }
+                    }
+                }
+            }.onFailure { error ->
+                mainHandler.post {
+                    if (playbackCaptureActive) showText("LiveSub audio translation: ${error.message ?: "request failed"}")
+                }
+            }
         }
     }
 
