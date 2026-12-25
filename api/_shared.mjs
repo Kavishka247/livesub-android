@@ -9,7 +9,14 @@ const LANGUAGES = {
   fa:"Persian", pl:"Polish", pt:"Portuguese", pa:"Punjabi", ro:"Romanian", ru:"Russian", si:"Sinhala",
   sk:"Slovak", sl:"Slovenian", es:"Spanish", su:"Sundanese", sw:"Swahili", sv:"Swedish", tl:"Filipino",
   ta:"Tamil", te:"Telugu", th:"Thai", tr:"Turkish", uk:"Ukrainian", ur:"Urdu", uz:"Uzbek", vi:"Vietnamese",
-  cy:"Welsh", yo:"Yoruba", zu:"Zulu"
+  cy:"Welsh", yo:"Yoruba", zu:"Zulu",
+  ast:"Asturian", ba:"Bashkir", be:"Belarusian", br:"Breton", ceb:"Cebuano",
+  et:"Estonian", ff:"Fulah", fy:"Western Frisian", ga:"Irish", gd:"Scottish Gaelic",
+  gl:"Galician", ha:"Hausa", hy:"Armenian", ig:"Igbo", ilo:"Ilocano", is:"Icelandic",
+  ka:"Georgian", lb:"Luxembourgish", lg:"Luganda", ln:"Lingala", mg:"Malagasy",
+  mk:"Macedonian", mn:"Mongolian", ns:"Northern Sotho", oc:"Occitan", ps:"Pashto",
+  sd:"Sindhi", sq:"Albanian", ss:"Swati", tn:"Tswana", wo:"Wolof", xh:"Xhosa",
+  yi:"Yiddish"
 };
 
 export function json(data, status=200) {
