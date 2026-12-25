@@ -1,99 +1,54 @@
-import {authorized, json, translate} from "./_shared.mjs";
+import {authorized, translate as translateWithGemini} from "./_shared.mjs";
 
-function pcm16ToWav(pcm) {
-  const header=Buffer.alloc(44);
-  header.write("RIFF",0);
-  header.writeUInt32LE(36+pcm.length,4);
-  header.write("WAVE",8);
-  header.write("fmt ",12);
-  header.writeUInt32LE(16,16);
-  header.writeUInt16LE(1,20);
-  header.writeUInt16LE(1,22);
-  header.writeUInt32LE(16000,24);
-  header.writeUInt32LE(32000,28);
-  header.writeUInt16LE(2,32);
-  header.writeUInt16LE(16,34);
-  header.write("data",36);
-  header.writeUInt32LE(pcm.length,40);
-  return Buffer.concat([header,pcm]);
+const clean=(v)=>String(v||"").trim().replace(/\/+$/, "");
+async function post(base,path,key,body,timeout){
+  const r=await fetch(base+path,{method:"POST",headers:{"content-type":"application/json","x-api-key":key},body:JSON.stringify(body),signal:AbortSignal.timeout(timeout)});
+  const data=await r.json().catch(()=>({detail:"AI host returned invalid JSON"}));
+  return {status:r.status,data};
 }
-
-export default async function handler(req,res) {
+export default async function handler(req,res){
   if(req.method!=="POST") return res.status(405).json({detail:"Method not allowed"});
   if(!authorized(req)) return res.status(401).json({detail:"Invalid LiveSub client key"});
-  const key=String(process.env.GROQ_API_KEY||"").trim();
-  if(!key) return res.status(503).json({ready:false,detail:"Groq API key is not configured on the Vercel server",stage:"configuration"});
-
+  const whisper=clean(process.env.LIVESUB_WHISPER_SERVER_URL);
+  const translator=clean(process.env.LIVESUB_TRANSLATION_SERVER_URL);
+  const key=String(process.env.LIVESUB_API_KEY||"").trim();
+  const useGeminiFallback=Boolean(String(process.env.GEMINI_API_KEY||"").trim());
+  if(!whisper||!key||(!translator&&!useGeminiFallback)) return res.status(503).json({
+    ready:false,
+    translation_mode:"whisper_plus_hymt3",
+    detail:"Configure LIVESUB_WHISPER_SERVER_URL, LIVESUB_TRANSLATION_SERVER_URL and LIVESUB_API_KEY. Gemini is only used as fallback when no Hy-MT3 host is configured."
+  });
   let input;
-  try { input=typeof req.body==="object"&&req.body!==null?req.body:JSON.parse(req.body||"{}"); }
-  catch { return res.status(400).json({detail:"Invalid JSON body"}); }
-  if(typeof input.audio_base64!=="string"||!input.audio_base64.trim())
-    return res.status(422).json({detail:"audio_base64 is required"});
-  if(typeof input.target_language!=="string"||!input.target_language.trim())
-    return res.status(422).json({detail:"target_language is required"});
-
-  let pcm;
-  try { pcm=Buffer.from(input.audio_base64,"base64"); }
-  catch { return res.status(400).json({detail:"Invalid base64 audio"}); }
-  // Android sends 16 kHz mono PCM16 audio windows.
-  if(pcm.length<3200||pcm.length>900000||(pcm.length%2)!==0)
-    return res.status(422).json({detail:"Audio must be 0.1 to 28 seconds of 16 kHz mono PCM16"});
-
-  const wav=pcm16ToWav(pcm);
-  const form=new FormData();
-  form.append("file",new Blob([wav],{type:"audio/wav"}),"livesub-audio.wav");
-  form.append("model",String(process.env.GROQ_ASR_MODEL||"whisper-large-v3").trim());
-  form.append("response_format","verbose_json");
-  form.append("temperature","0");
-  const source=String(input.source_language||"auto").trim().toLowerCase().split("-",1)[0];
-  if(source&&source!=="auto"&&source!=="und") form.append("language",source);
-
-  let asrResponse;
-  try {
-    asrResponse=await fetch("https://api.groq.com/openai/v1/audio/transcriptions",{
-      method:"POST",
-      headers:{"authorization":"Bearer "+key},
-      body:form,
-      signal:AbortSignal.timeout(30000)
-    });
-  } catch(error) {
-    return res.status(504).json({detail:"Groq Whisper request timed out or could not connect",reason:error?.name==="TimeoutError"?"timeout":"connection_failed",stage:"speech_recognition"});
+  try{input=typeof req.body==="object"&&req.body!==null?req.body:JSON.parse(req.body||"{}");}
+  catch{return res.status(400).json({detail:"Invalid JSON body"});}
+  if(typeof input.audio_base64!=="string"||!input.audio_base64.trim()) return res.status(422).json({detail:"audio_base64 is required"});
+  if(typeof input.target_language!=="string"||!input.target_language.trim()) return res.status(422).json({detail:"target_language is required"});
+  try{
+    const asr=await post(whisper,"/transcribe",key,{audio_base64:input.audio_base64,source_language:input.source_language||"auto"},50000);
+    if(asr.status<200||asr.status>=300) return res.status(asr.status).json({detail:"Whisper host failed",stage:"whisper",upstream:asr.data});
+    if(!asr.data.transcript) return res.status(200).json({translated_text:"",transcript:"",source_language:asr.data.source_language||"und",speech_detected:false,translation_mode:"whisper_plus_hymt3"});
+    const translationInput={
+      text:asr.data.transcript,
+      target_language:input.target_language,
+      source_language:asr.data.source_language,
+      recent_context:Array.isArray(input.recent_context)?input.recent_context.slice(-6):[],
+      glossary:input.glossary||{}
+    };
+    let translation, mode;
+    if(translator){
+      const translated=await post(translator,"/translate",key,translationInput,65000);
+      if(translated.status<200||translated.status>=300) return res.status(translated.status).json({detail:"Hy-MT3 host failed",stage:"translation",upstream:translated.data,transcript:asr.data.transcript,source_language:asr.data.source_language});
+      translation=translated.data;
+      mode="whisper_plus_hymt3";
+    }else{
+      const translatedResponse=await translateWithGemini(translationInput);
+      const payload=await translatedResponse.json().catch(()=>({detail:"Gemini returned invalid JSON"}));
+      if(!translatedResponse.ok) return res.status(translatedResponse.status).json({detail:payload.detail||"Gemini fallback failed",stage:"translation",transcript:asr.data.transcript,source_language:asr.data.source_language});
+      translation=payload;
+      mode="whisper_plus_gemini_fallback";
+    }
+    return res.status(200).json({...translation,transcript:asr.data.transcript,source_language:asr.data.source_language,speech_detected:true,translation_mode:mode,asr_segments:asr.data.segments||[]});
+  }catch(error){
+    return res.status(504).json({detail:"Could not reach one of the AI hosts",reason:error?.name==="TimeoutError"?"upstream_timeout":"upstream_connection_failed"});
   }
-  const asr=await asrResponse.json().catch(()=>({}));
-  if(!asrResponse.ok) {
-    const detail=asrResponse.status===429
-      ? "Groq Whisper rate limit or free-tier quota reached. Try again later."
-      : asrResponse.status===401 ? "Groq rejected the server API key."
-      : "Groq Whisper transcription failed (HTTP "+asrResponse.status+").";
-    return res.status(asrResponse.status===429?429:502).json({detail,stage:"speech_recognition"});
-  }
-
-  const transcript=String(asr.text||"").trim();
-  const detected=String(asr.language||source||"und").toLowerCase();
-  if(!transcript) return res.status(200).json({
-    translated_text:"",transcript:"",source_language:detected,speech_detected:false,
-    model:String(process.env.GROQ_ASR_MODEL||"whisper-large-v3"),translation_mode:"groq_whisper_plus_groq_llm"
-  });
-
-  const translationResponse=await translate({
-    text:transcript,
-    target_language:input.target_language,
-    source_language:detected,
-    recent_context:Array.isArray(input.recent_context)?input.recent_context.slice(-5):[],
-    glossary:input.glossary||{}
-  });
-  const translated=await translationResponse.json().catch(()=>({detail:"Groq translation returned invalid JSON"}));
-  if(!translationResponse.ok) return res.status(translationResponse.status).json({
-    ...translated,stage:"translation",transcript,source_language:detected
-  });
-
-  return res.status(200).json({
-    ...translated,
-    transcript,
-    source_language:detected,
-    speech_detected:true,
-    asr_segments:Array.isArray(asr.segments)?asr.segments:[],
-    asr_model:String(process.env.GROQ_ASR_MODEL||"whisper-large-v3"),
-    translation_mode:"groq_whisper_plus_groq_llm"
-  });
 }
