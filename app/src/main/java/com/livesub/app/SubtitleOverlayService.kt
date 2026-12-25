@@ -418,10 +418,10 @@ class SubtitleOverlayService : Service() {
                         }
                     }
                 }
-            }.onFailure { error ->
-                mainHandler.post {
-                    if (sessionId == playbackSessionId) showText("Translation connection error. Waiting for the next audio segment…")
-                }
+            }.onFailure {
+                // Do not replace subtitles with a large technical error message.
+                // Keep the last valid subtitle visible; the next audio window
+                // will retry automatically through the normal capture pipeline.
             }
         }
     }
