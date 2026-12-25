@@ -69,7 +69,7 @@ export async function vaayaChat(input) {
     text,
     "",
     "Return only the translated subtitle. No preface, quotation marks, language labels, notes or explanations."
-  ].join("\\n");
+  ].join("\n");
   let response;
   try {
     response=await fetch("https://vaaya.ai/api/llm/v1/chat/completions",{
