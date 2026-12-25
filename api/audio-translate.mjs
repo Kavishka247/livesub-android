@@ -3,7 +3,7 @@ import {authorized, vaayaChat} from "./_shared.mjs";
 // Audio windows intentionally overlap so Whisper does not cut words at chunk
 // boundaries. Remove a repeated leading phrase before translation to avoid
 // showing the same dialogue twice in consecutive subtitle cues.
-function removeLeadingOverlap(transcript, recentContext) {
+export function removeLeadingOverlap(transcript, recentContext) {
   const current = String(transcript || "");
   const contexts = Array.isArray(recentContext) ? recentContext : [];
   const last = contexts.slice(-1)[0];
