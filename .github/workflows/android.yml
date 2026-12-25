@@ -99,15 +99,18 @@ jobs:
           LIVESUB_API_KEY: ${{ secrets.LIVESUB_API_KEY }}
           LIVESUB_SERVER_URL: https://livesub-translation.vercel.app/api
           VIDEO_TEST_URL: https://diffio.ai/media/press/remove-background-noise-from-outdoor-interview-video_editorial_30s.mp4?v=ea8d8aab33
+        timeout-minutes: 20
         with:
           api-level: 35
           target: google_apis
           arch: x86_64
           profile: pixel_2
+          emulator-boot-timeout: 300
           disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
           script: |
             chmod +x scripts/android-emulator-video-test.sh
-            scripts/android-emulator-video-test.sh app/build/outputs/apk/debug/app-debug.apk testplayer/build/outputs/apk/debug/testplayer-debug.apk
+            timeout 12m scripts/android-emulator-video-test.sh app/build/outputs/apk/debug/app-debug.apk testplayer/build/outputs/apk/debug/testplayer-debug.apk
       - name: Upload real-video emulator evidence
         if: always()
         uses: actions/upload-artifact@v4
