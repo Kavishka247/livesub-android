@@ -74,6 +74,7 @@ class SubtitleOverlayService : Service() {
     private var mediaProjection: MediaProjection? = null
     private var projectionCallback: MediaProjection.Callback? = null
     @Volatile private var playbackCaptureActive = false
+    @Volatile private var playbackSessionId = 0L
     private var playbackRecord: AudioRecord? = null
     private var playbackMicRecord: AudioRecord? = null
     private var playbackThread: Thread? = null
@@ -325,6 +326,7 @@ class SubtitleOverlayService : Service() {
             if (record.recordingState != AudioRecord.RECORDSTATE_RECORDING)
                 throw IllegalStateException("Android did not start playback audio capture")
             playbackCaptureActive = true
+            val sessionId = ++playbackSessionId
             val preferences = getSharedPreferences("livesub_settings", MODE_PRIVATE)
             val endpoint = preferences.getString("translation_endpoint", "").orEmpty().trim().let { saved -> if (saved.isBlank() || saved.contains("livesub-translation.vercel.app") || saved.contains("livesub-translation.kavishkaakalanka274.workers.dev")) BuildConfig.LIVESUB_API_URL else saved }
             val apiKey = preferences.getString("translation_api_key", "").orEmpty()
@@ -352,7 +354,7 @@ class SubtitleOverlayService : Service() {
                                 filled += copy
                                 offset += copy
                                 if (filled == chunkSize) {
-                                    submitAudioChunk(chunk.copyOf(), endpoint, apiKey)
+                                    submitAudioChunk(chunk.copyOf(), endpoint, apiKey, sessionId)
                                     System.arraycopy(
                                         chunk, chunkSize - overlapBytes, chunk, 0, overlapBytes
                                     )
@@ -370,7 +372,7 @@ class SubtitleOverlayService : Service() {
                     // Send the final partial window when it contains at least 0.5 s
                     // of speech audio; otherwise the end of every session is lost.
                     if (filled >= SAMPLE_RATE) {
-                        submitAudioChunk(chunk.copyOf(filled), endpoint, apiKey)
+                        submitAudioChunk(chunk.copyOf(filled), endpoint, apiKey, sessionId)
                     }
                     playbackCaptureActive = false
                     try { record.stop() } catch (_: Exception) {}
@@ -386,7 +388,7 @@ class SubtitleOverlayService : Service() {
         }
     }
 
-    private fun submitAudioChunk(audioChunk: ByteArray, endpoint: String, apiKey: String) {
+    private fun submitAudioChunk(audioChunk: ByteArray, endpoint: String, apiKey: String, sessionId: Long) {
         AudioChunkTranslationClient.translateAudio(
             endpoint, apiKey, audioChunk, targetLocale,
             { sourceLocale },
@@ -403,14 +405,14 @@ class SubtitleOverlayService : Service() {
                     }
                     contextMemory.remember(sourceText, translated)
                     mainHandler.post {
-                        if (playbackCaptureActive || !active) {
+                        if (sessionId == playbackSessionId) {
                             showText(SubtitleContextMemory.formatForOverlay(translated))
                         }
                     }
                 }
             }.onFailure { error ->
                 mainHandler.post {
-                    if (playbackCaptureActive) showText("LiveSub audio translation: ${error.message ?: "request failed"}")
+                    if (sessionId == playbackSessionId) showText("LiveSub audio translation: ${error.message ?: "request failed"}")
                 }
             }
         }
@@ -466,6 +468,7 @@ class SubtitleOverlayService : Service() {
     }
 
     private fun stopPlaybackCapture(stopProjection: Boolean = true) {
+        playbackSessionId++
         playbackCaptureActive = false
         try { playbackRecord?.stop() } catch (_: Exception) {}
         try { playbackMicRecord?.stop() } catch (_: Exception) {}
