@@ -22,6 +22,34 @@ data class AudioSubtitleResult(
 
 /** Sends short 16 kHz mono PCM chunks to Vercel for direct translated subtitle generation. */
 object AudioChunkTranslationClient {
+    /** Best-effort serverless warm-up; never blocks audio capture or the UI. */
+    fun warmup(endpoint: String, apiKey: String) {
+        Thread({
+            var connection: HttpURLConnection? = null
+            try {
+                val base = endpoint.trim().trimEnd('/')
+                connection = (URL("$base/audio-translate").openConnection() as HttpURLConnection).apply {
+                    requestMethod = "POST"
+                    connectTimeout = 2500
+                    readTimeout = 2500
+                    doOutput = true
+                    setRequestProperty("Content-Type", "application/json; charset=utf-8")
+                    setRequestProperty("X-API-Key", apiKey)
+                }
+                connection.outputStream.use {
+                    it.write("{\\"warmup\\":true}".toByteArray(StandardCharsets.UTF_8))
+                }
+                // A 200 confirms the warm-up path; errors are intentionally
+                // ignored because this is only an optimization.
+                connection.responseCode
+            } catch (_: Exception) {
+                // Real audio requests remain responsible for reporting errors.
+            } finally {
+                connection?.disconnect()
+            }
+        }, "LiveSubServerWarmup").apply { isDaemon = true; start() }
+    }
+
     // One worker preserves dialogue context: each completed translation updates
     // SubtitleContextMemory before the next audio window snapshots recent context.
     // A bounded queue absorbs short inference slowdowns without unbounded memory use.
