@@ -17,9 +17,9 @@ from typing import Dict, List, Optional
 import torch
 from fastapi import FastAPI, HTTPException, Header
 from pydantic import BaseModel, Field
-from transformers import AutoModelForSeq2SeqLM, AutoTokenizer
+from transformers import AutoModelForImageTextToText, AutoTokenizer
 
-MODEL_ID = os.getenv("LIVESUB_MODEL_ID", "google/madlad400-3b-mt")
+MODEL_ID = os.getenv("LIVESUB_MODEL_ID", "17slever17/translate-gemma-4-sub-e2b")
 MAX_INPUT_CHARS = int(os.getenv("LIVESUB_MAX_INPUT_CHARS", "1200"))
 MAX_NEW_TOKENS = int(os.getenv("LIVESUB_MAX_NEW_TOKENS", "256"))
 MAX_SOURCE_TOKENS = int(os.getenv("LIVESUB_MAX_SOURCE_TOKENS", "384"))
@@ -62,11 +62,11 @@ async def lifespan(app: FastAPI):
     device = "cuda" if torch.cuda.is_available() else "cpu"
     try:
         tokenizer = AutoTokenizer.from_pretrained(MODEL_ID)
-        model = AutoModelForSeq2SeqLM.from_pretrained(
+        model = AutoModelForImageTextToText.from_pretrained(
             MODEL_ID,
-            torch_dtype=torch.float16 if device == "cuda" else torch.float32,
-            low_cpu_mem_usage=True,
-        ).to(device)
+            torch_dtype="auto",
+            device_map="auto",
+        )
         model.eval()
         from faster_whisper import WhisperModel
         asr_model = WhisperModel(
@@ -98,7 +98,7 @@ def health(x_api_key: Optional[str] = Header(default=None)):
         "model": MODEL_ID,
         "device": device,
         "ready": ready,
-        "translation_mode": "self_hosted_whisper_plus_madlad",
+        "translation_mode": "self_hosted_whisper_plus_translate_gemma_sub",
         "speech_model": ASR_MODEL_ID,
     }
 
@@ -117,42 +117,85 @@ def translate(request: TranslateRequest, x_api_key: Optional[str] = Header(defau
     if not cue:
         raise HTTPException(status_code=422, detail="text must contain non-whitespace characters")
 
-    # MADLAD-400 is a translation model. Its expected input is the target tag
-    # followed by the source cue. Do not prepend conversational context: that
-    # prompt format is not part of its training interface and can be translated
-    # into the subtitle or otherwise degrade output.
-    prompt = f"<2{target}> {cue}"
     try:
-        with model_lock, torch.inference_mode():
-            inputs = tokenizer(
-                prompt,
-                return_tensors="pt",
-                truncation=True,
-                max_length=MAX_SOURCE_TOKENS,
-            )
-            inputs = {key: value.to(device) for key, value in inputs.items()}
-            output = model.generate(
-                **inputs,
-                max_new_tokens=MAX_NEW_TOKENS,
-                num_beams=1,
-                do_sample=False,
-            )
-            translated = tokenizer.decode(output[0], skip_special_tokens=True).strip()
-        if not translated:
-            raise ValueError("The model returned an empty translation")
+        translated = run_gemma_translation(
+            cue, target, request.source_language, request.recent_context, request.glossary
+        )
         return TranslateResponse(
             translated_text=translated,
             model=MODEL_ID,
             target_language=target,
-            # Context/glossary are accepted for forward compatibility but are
-            # deliberately not claimed as used by this translation-only model.
-            context_used=False,
+            context_used=bool(request.recent_context or request.glossary),
         )
     except HTTPException:
         raise
     except Exception as exc:
         raise HTTPException(status_code=500, detail=f"Translation failed: {type(exc).__name__}") from exc
 
+
+LANGUAGE_NAMES = {
+    "af":"Afrikaans","ar":"Arabic","bn":"Bengali","zh":"Chinese","nl":"Dutch",
+    "en":"English","fi":"Finnish","fr":"French","de":"German","el":"Greek",
+    "hi":"Hindi","id":"Indonesian","it":"Italian","ja":"Japanese","ko":"Korean",
+    "ms":"Malay","ml":"Malayalam","ne":"Nepali","fa":"Persian","pl":"Polish",
+    "pt":"Portuguese","ru":"Russian","si":"Sinhala","es":"Spanish","sw":"Swahili",
+    "sv":"Swedish","ta":"Tamil","te":"Telugu","th":"Thai","tr":"Turkish",
+    "uk":"Ukrainian","ur":"Urdu","vi":"Vietnamese","he":"Hebrew","hu":"Hungarian",
+    "ro":"Romanian","cs":"Czech","da":"Danish","no":"Norwegian","hr":"Croatian",
+    "sr":"Serbian","bg":"Bulgarian","et":"Estonian","lt":"Lithuanian","lv":"Latvian"
+}
+
+def language_name(code: Optional[str]) -> str:
+    raw = (code or "").strip()
+    short = raw.replace("_", "-").lower().split("-", 1)[0]
+    return LANGUAGE_NAMES.get(short, raw or "automatically detected language")
+
+def gemma_messages(text: str, target: str, source: Optional[str],
+                   recent_context: List[str], glossary: Optional[Dict[str, str]] = None):
+    source_name = language_name(source)
+    target_name = language_name(target)
+    rules = []
+    for key, value in list((glossary or {}).items())[:30]:
+        key, value = str(key).strip()[:80], str(value).strip()[:120]
+        if key and value:
+            rules.append(f"{key} => {value}")
+    system = (
+        f"TASK: Translate {source_name} subtitles into {target_name}.\\n"
+        "RULES: Preserve meaning, tone, slang, uncertainty, repetitions, names and incomplete speech. "
+        "Do not invent or omit information. Keep recurring terms consistent.\\n"
+        + ("GLOSSARY: " + "; ".join(rules) + "\\n" if rules else "")
+        + "STYLE: natural, concise, conversational film subtitles.\\n"
+        "Translate only CURRENT_SOURCE. PREVIOUS_SOURCE is context only. "
+        "Return only the final translation without labels or commentary."
+    )
+    previous = "\\n".join(str(x).strip()[:400] for x in recent_context[-6:] if str(x).strip())
+    user = (f"[PREVIOUS_SOURCE]\\n{previous}\\n\\n" if previous else "")
+    user += f"[CURRENT_SOURCE]\\n{text.strip()}"
+    return [
+        {"role": "system", "content": system},
+        {"role": "user", "content": user},
+    ]
+
+def run_gemma_translation(text: str, target: str, source: Optional[str],
+                           recent_context: List[str], glossary: Optional[Dict[str, str]] = None) -> str:
+    messages = gemma_messages(text, target, source, recent_context, glossary)
+    with model_lock, torch.inference_mode():
+        inputs = tokenizer.apply_chat_template(
+            messages,
+            add_generation_prompt=True,
+            return_tensors="pt",
+            return_dict=True,
+        ).to(model.device)
+        output = model.generate(
+            **inputs,
+            max_new_tokens=MAX_NEW_TOKENS,
+            do_sample=False,
+        )
+        generated = output[0, inputs["input_ids"].shape[-1]:]
+        translated = tokenizer.decode(generated, skip_special_tokens=True).strip()
+    if not translated:
+        raise ValueError("Translate Gemma returned an empty translation")
+    return translated
 
 def require_api_key(supplied: Optional[str]):
     import hmac
@@ -216,15 +259,10 @@ def audio_translate(request: AudioTranslateRequest, x_api_key: Optional[str] = H
     if not re.fullmatch(r"[a-z]{2,3}", target):
         raise HTTPException(status_code=422, detail="target_language must be a valid short language code")
 
-    prompt = f"<2{target}> {' '.join(recognized.split())}"
     try:
-        with model_lock, torch.inference_mode():
-            inputs = tokenizer(prompt, return_tensors="pt", truncation=True, max_length=MAX_SOURCE_TOKENS)
-            inputs = {key: value.to(device) for key, value in inputs.items()}
-            output = model.generate(**inputs, max_new_tokens=MAX_NEW_TOKENS, num_beams=1, do_sample=False)
-            translated = tokenizer.decode(output[0], skip_special_tokens=True).strip()
-        if not translated:
-            raise ValueError("The translation model returned an empty result")
+        translated = run_gemma_translation(
+            recognized, target, detected_source, request.recent_context
+        )
     except Exception as exc:
         raise HTTPException(status_code=502, detail=f"Translation failed: {type(exc).__name__}") from exc
 
