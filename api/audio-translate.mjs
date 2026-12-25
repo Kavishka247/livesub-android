@@ -41,6 +41,12 @@ function wavFromPcm16(pcm, sampleRate=16000) {
 export default async function handler(req,res){
   if(req.method!=="POST") return res.status(405).json({detail:"Method not allowed"});
   if(!authorized(req)) return res.status(401).json({detail:"Invalid LiveSub client key"});
+  // Lightweight warm-up endpoint: initializes this serverless function while
+  // the phone is already capturing its first audio window.
+  let warmupInput;
+  try{warmupInput=typeof req.body==="object"&&req.body!==null?req.body:JSON.parse(req.body||"{}");}
+  catch{return res.status(400).json({detail:"Invalid JSON body"});}
+  if(warmupInput?.warmup===true) return res.status(200).json({ready:true,warmed:true});
   const key=String(process.env.VAAYA_API_KEY||"").trim();
   if(!key) return res.status(503).json({ready:false,detail:"Add VAAYA_API_KEY to Vercel environment variables"});
   let input;
