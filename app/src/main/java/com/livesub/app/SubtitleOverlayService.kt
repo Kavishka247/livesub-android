@@ -334,6 +334,10 @@ class SubtitleOverlayService : Service() {
             if (endpoint.isBlank() || apiKey.isBlank())
                 throw IllegalStateException("Connect the LiveSub server and save its API key first.")
 
+            // Wake the audio API while capture begins, so the first real chunk
+            // is less likely to pay a serverless cold-start penalty.
+            AudioChunkTranslationClient.warmup(endpoint, apiKey)
+
             playbackThread = Thread({
                 val readBuffer = ByteArray(4096)
                 // Start the first Whisper request quickly, then retain a small
