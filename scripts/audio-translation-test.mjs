@@ -6,7 +6,7 @@ import { performance } from "node:perf_hooks";
 
 const audioUrl = process.env.AUDIO_TEST_URL;
 const target = process.env.TARGET_LANGUAGE || "Sinhala";
-const server = (process.env.LIVESUB_SERVER_URL || "https://livesub-translation.vercel.app/api").replace(/\\/$/, "");
+const server = (process.env.LIVESUB_SERVER_URL || "https://livesub-translation.vercel.app/api").replace(/\/$/, "");
 const apiKey = process.env.LIVESUB_API_KEY;
 if (!audioUrl || !audioUrl.startsWith("https://")) throw new Error("A public HTTPS AUDIO_TEST_URL is required.");
 if (!apiKey) throw new Error("Missing LIVESUB_API_KEY GitHub Actions secret.");
@@ -17,7 +17,7 @@ const run = (args) => {
   const p = spawnSync("ffmpeg", args, { encoding: "utf8", maxBuffer: 10 * 1024 * 1024 });
   if (p.status !== 0) throw new Error((p.stderr || "ffmpeg failed").slice(-2500));
 };
-const safeText = (s) => String(s || "").replace(/\\r/g, "").trim();
+const safeText = (s) => String(s || "").replace(/\r/g, "").trim();
 const results = [];
 try {
   const response = await fetch(audioUrl, { signal: AbortSignal.timeout(120000), redirect: "follow" });
@@ -79,7 +79,7 @@ try {
         item.transcript = safeText(body.transcript);
         item.translation = safeText(body.translated_text);
         if (item.transcript || item.translation) {
-          recentContext.push(`Source: ${item.transcript}\\nTranslation: ${item.translation}`);
+          recentContext.push(`Source: ${item.transcript}\nTranslation: ${item.translation}`);
           recentContext = recentContext.slice(-3);
         }
       }
@@ -95,7 +95,7 @@ try {
 
   const latencies = results.map(x => x.latency_ms).filter(Number.isFinite).sort((a,b) => a-b);
   const percentile = (p) => latencies.length ? latencies[Math.min(latencies.length - 1, Math.ceil(p * latencies.length) - 1)] : 0;
-  const normalized = results.filter(x => x.translation).map(x => x.translation.toLocaleLowerCase().replace(/[^\\p{L}\\p{N}]+/gu," ").trim());
+  const normalized = results.filter(x => x.translation).map(x => x.translation.toLocaleLowerCase().replace(/[^\p{L}\p{N}]+/gu," ").trim());
   const duplicates = normalized.filter((v,i,a) => v && a.indexOf(v) !== i).length;
   const report = {
     created_at: new Date().toISOString(),
@@ -134,11 +134,11 @@ try {
       x.translation ? `- Translation: ${x.translation}` : "",
       x.error ? `- Error: HTTP ${x.http_status || "n/a"} — ${x.error}` : "",
       ""
-    ].filter(Boolean).join("\\n")),
+    ].filter(Boolean).join("\n")),
     "",
     "## Test limits",
     ...report.limitations.map(x => `- ${x}`)
-  ].join("\\n");
+  ].join("\n");
   await writeFile("livesub-audio-test-report.md", md);
   console.log(md);
 } finally {
