@@ -16,5 +16,10 @@
       "source": "/transcribe",
       "destination": "/api/transcribe"
     }
-  ]
+  ],
+  "functions": {
+    "api/audio-translate.mjs": {
+      "maxDuration": 60
+    }
+  }
 }
