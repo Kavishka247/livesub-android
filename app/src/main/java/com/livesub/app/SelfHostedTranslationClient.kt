@@ -109,7 +109,7 @@ object SelfHostedTranslationClient {
                 }
                 val json = JSONObject(response)
                 if (!json.optBoolean("ready", false)) error("AI server is reachable, but its translation model is not ready")
-                callback(Result.success("LiveSub server is reachable and the saved API key is accepted. A translation request is still needed to test model availability."))
+                callback(Result.success("LiveSub server is reachable and AI provider configuration is present. This check does not verify your API key or live model inference; start an audio translation to test both."))
             } catch (error: Exception) {
                 callback(Result.failure(error))
             } finally {
