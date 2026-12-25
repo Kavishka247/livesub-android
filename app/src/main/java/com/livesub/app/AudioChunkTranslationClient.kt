@@ -77,7 +77,7 @@ object AudioChunkTranslationClient {
         1, 1, 0L, TimeUnit.MILLISECONDS,
         // Keep the backlog short. Older queued audio is skipped rather than
         // displaying subtitles for a scene that has already moved on.
-        LinkedBlockingQueue<Runnable>(3),
+        LinkedBlockingQueue<Runnable>(2),
         { task -> Thread(task, "LiveSubAudioSubtitle").apply { isDaemon = true } },
         ThreadPoolExecutor.AbortPolicy()
     )
@@ -99,7 +99,7 @@ object AudioChunkTranslationClient {
             var connection: HttpURLConnection? = null
             try {
                 if (!sessionIsCurrent() ||
-                    System.nanoTime() - queuedAtNanos > TimeUnit.SECONDS.toNanos(7)) {
+                    System.nanoTime() - queuedAtNanos > TimeUnit.SECONDS.toNanos(5)) {
                     deliverInOrder(
                         requestId, callback,
                         Result.failure(IllegalStateException("Skipped old audio; waiting for current dialogue."))
