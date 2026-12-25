@@ -1,10 +1,10 @@
-name: LiveSub real-audio translation test
+name: LiveSub real-pipeline video audio test
 
 on:
   workflow_dispatch:
     inputs:
       audio_url:
-        description: "HTTPS direct-download link to the test audio file (MP3/WAV/M4A)"
+        description: "Direct HTTPS download URL for a short test video/audio file (MP4/MP3/WAV/M4A)"
         required: true
         type: string
       target_language:
@@ -17,30 +17,28 @@ permissions:
   contents: read
 
 jobs:
-  audio-test:
+  real-audio-test:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 25
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
-
-      - name: Install audio tools
+      - name: Install FFmpeg
         run: |
           sudo apt-get update
           sudo apt-get install -y ffmpeg
-
-      - name: Run real-audio Gemini subtitle test
+      - name: Test the same audio API used by the Android app
         env:
-          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           AUDIO_TEST_URL: ${{ inputs.audio_url }}
           TARGET_LANGUAGE: ${{ inputs.target_language }}
+          LIVESUB_SERVER_URL: https://livesub-translation.vercel.app/api
+          LIVESUB_API_KEY: ${{ secrets.LIVESUB_API_KEY }}
         run: node scripts/audio-translation-test.mjs
-
-      - name: Upload translation report
+      - name: Upload detailed test report
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: livesub-audio-test-report
+          name: livesub-real-pipeline-audio-report
           path: |
             livesub-audio-test-report.md
             livesub-audio-test-report.json
