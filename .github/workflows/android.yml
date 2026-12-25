@@ -107,7 +107,7 @@ jobs:
           profile: pixel_2
           emulator-boot-timeout: 600
           disable-animations: true
-          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -no-metrics
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -no-boot-anim -no-metrics
           script: |
             chmod +x scripts/android-emulator-video-test.sh
             timeout 12m scripts/android-emulator-video-test.sh app/build/outputs/apk/debug/app-debug.apk testplayer/build/outputs/apk/debug/testplayer-debug.apk
