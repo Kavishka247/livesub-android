@@ -1,9 +1,6 @@
-"""Self-hosted LiveSub translation API using an existing multilingual MT model.
+"""Self-hosted LiveSub API: Whisper speech recognition plus context-aware Translate Gemma Sub.
 
-This is a baseline translation service, not a newly trained or film-grade model.
-MADLAD is given only the current subtitle cue: adding free-form dialogue prompts
-to this translation-only model can contaminate its output. Context-aware dialogue
-translation requires a separately evaluated instruction model or fine-tuning.
+Translate Gemma Sub receives recent source dialogue as context. Translation quality still varies by language pair and has not been proven film-grade for LiveSub.
 """
 import os
 import re
@@ -160,17 +157,17 @@ def gemma_messages(text: str, target: str, source: Optional[str],
         if key and value:
             rules.append(f"{key} => {value}")
     system = (
-        f"TASK: Translate {source_name} subtitles into {target_name}.\\n"
+        f"TASK: Translate {source_name} subtitles into {target_name}.\n"
         "RULES: Preserve meaning, tone, slang, uncertainty, repetitions, names and incomplete speech. "
-        "Do not invent or omit information. Keep recurring terms consistent.\\n"
-        + ("GLOSSARY: " + "; ".join(rules) + "\\n" if rules else "")
-        + "STYLE: natural, concise, conversational film subtitles.\\n"
+        "Do not invent or omit information. Keep recurring terms consistent.\n"
+        + ("GLOSSARY: " + "; ".join(rules) + "\n" if rules else "")
+        + "STYLE: natural, concise, conversational film subtitles.\n"
         "Translate only CURRENT_SOURCE. PREVIOUS_SOURCE is context only. "
         "Return only the final translation without labels or commentary."
     )
-    previous = "\\n".join(str(x).strip()[:400] for x in recent_context[-6:] if str(x).strip())
-    user = (f"[PREVIOUS_SOURCE]\\n{previous}\\n\\n" if previous else "")
-    user += f"[CURRENT_SOURCE]\\n{text.strip()}"
+    previous = "\n".join(str(x).strip()[:400] for x in recent_context[-6:] if str(x).strip())
+    user = (f"[PREVIOUS_SOURCE]\n{previous}\n\n" if previous else "")
+    user += f"[CURRENT_SOURCE]\n{text.strip()}"
     return [
         {"role": "system", "content": system},
         {"role": "user", "content": user},
@@ -207,7 +204,7 @@ def require_api_key(supplied: Optional[str]):
 
 @app.post("/audio-translate")
 def audio_translate(request: AudioTranslateRequest, x_api_key: Optional[str] = Header(default=None)):
-    """Transcribe PCM audio locally, then translate with the self-hosted MADLAD model."""
+    """Transcribe PCM audio locally with Whisper, then translate with Translate Gemma Sub."""
     require_api_key(x_api_key)
     if model is None or tokenizer is None or asr_model is None:
         raise HTTPException(status_code=503, detail="Self-hosted AI models are still loading")
