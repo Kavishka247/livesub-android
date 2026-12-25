@@ -60,12 +60,19 @@ jobs:
         with:
           gradle-version: '8.9'
       - name: Build debug APK
-        run: gradle assembleDebug --no-daemon --stacktrace
+        run: gradle assembleDebug :testplayer:assembleDebug --no-daemon --stacktrace
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
           name: LiveSub-debug-APK
           path: app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+          retention-days: 7
+      - name: Upload isolated test player APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: LiveSub-test-player-APK
+          path: testplayer/build/outputs/apk/debug/testplayer-debug.apk
           if-no-files-found: error
           retention-days: 7
 
@@ -81,6 +88,11 @@ jobs:
         with:
           name: LiveSub-debug-APK
           path: app/build/outputs/apk/debug
+      - name: Download isolated test player APK
+        uses: actions/download-artifact@v4
+        with:
+          name: LiveSub-test-player-APK
+          path: testplayer/build/outputs/apk/debug
       - name: Run LiveSub with real video playback on Android emulator
         uses: reactivecircus/android-emulator-runner@v2
         env:
@@ -95,7 +107,7 @@ jobs:
           disable-animations: true
           script: |
             chmod +x scripts/android-emulator-video-test.sh
-            scripts/android-emulator-video-test.sh app/build/outputs/apk/debug/app-debug.apk
+            scripts/android-emulator-video-test.sh app/build/outputs/apk/debug/app-debug.apk testplayer/build/outputs/apk/debug/testplayer-debug.apk
       - name: Upload real-video emulator evidence
         if: always()
         uses: actions/upload-artifact@v4
