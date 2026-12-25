@@ -114,6 +114,7 @@ class SubtitleOverlayService : Service() {
                 targetLocale = intent.getStringExtra(EXTRA_TARGET) ?: "si-LK"
                 allowOnlineTranslation = intent.getBooleanExtra(EXTRA_ALLOW_ONLINE_TRANSLATION, false)
                 lastPhrase = ""
+                stopPlaybackCapture()
                 beginPlaybackCapture(intent)
             }
         }
@@ -371,7 +372,7 @@ class SubtitleOverlayService : Service() {
                 } finally {
                     // Send the final partial window when it contains at least 0.5 s
                     // of speech audio; otherwise the end of every session is lost.
-                    if (filled >= SAMPLE_RATE) {
+                    if (filled >= SAMPLE_RATE && sessionId == playbackSessionId) {
                         submitAudioChunk(chunk.copyOf(filled), endpoint, apiKey, sessionId)
                     }
                     playbackCaptureActive = false
@@ -478,6 +479,11 @@ class SubtitleOverlayService : Service() {
         playbackMicRecord = null
         try { playbackReadPipe?.close() } catch (_: Exception) {}
         playbackReadPipe = null
+        val thread = playbackThread
+        playbackThread = null
+        if (thread != null && thread !== Thread.currentThread()) {
+            try { thread.join(400) } catch (_: InterruptedException) { Thread.currentThread().interrupt() }
+        }
         val projection = mediaProjection
         val callback = projectionCallback
         if (projection != null && callback != null) {
