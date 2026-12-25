@@ -69,7 +69,7 @@ export async function vaayaChat(input) {
         temperature:0.1,
         max_tokens:384
       }),
-      signal:AbortSignal.timeout(25000)
+      signal:AbortSignal.timeout(Math.max(5000, Math.min(40000, Number(input.timeout_ms)||25000)))
     });
   } catch(error) {
     return {ok:false,status:504,data:{detail:error?.name==="TimeoutError"?"Vaaya translation timed out":"Could not connect to Vaaya translation API"}};
