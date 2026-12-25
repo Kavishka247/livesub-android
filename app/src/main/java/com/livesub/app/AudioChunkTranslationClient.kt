@@ -47,9 +47,9 @@ object AudioChunkTranslationClient {
 
     private val requests = ThreadPoolExecutor(
         1, 1, 0L, TimeUnit.MILLISECONDS,
-        // Keep up to eight waiting windows (about 27 seconds of captured audio)
-        // so brief Whisper/translation latency spikes do not discard dialogue.
-        LinkedBlockingQueue<Runnable>(8),
+        // Keep the backlog short. Older queued audio is skipped rather than
+        // displaying subtitles for a scene that has already moved on.
+        LinkedBlockingQueue<Runnable>(3),
         { task -> Thread(task, "LiveSubAudioSubtitle").apply { isDaemon = true } },
         ThreadPoolExecutor.AbortPolicy()
     )
@@ -61,13 +61,23 @@ object AudioChunkTranslationClient {
         targetLanguage: String,
         sourceLanguageProvider: () -> String,
         recentContextProvider: () -> List<String>,
+        sessionIsCurrent: () -> Boolean,
         callback: (Result<AudioSubtitleResult>) -> Unit
     ) {
         val requestId = sequence.getAndIncrement()
+        val queuedAtNanos = System.nanoTime()
         try {
         requests.execute {
             var connection: HttpURLConnection? = null
             try {
+                if (!sessionIsCurrent() ||
+                    System.nanoTime() - queuedAtNanos > TimeUnit.SECONDS.toNanos(7)) {
+                    deliverInOrder(
+                        requestId, callback,
+                        Result.failure(IllegalStateException("Skipped old audio; waiting for current dialogue."))
+                    )
+                    return@execute
+                }
                 val base = endpoint.trim().trimEnd('/')
                 val uri = URI(base)
                 require(uri.scheme == "https" && uri.host != null && uri.userInfo == null &&
@@ -85,7 +95,7 @@ object AudioChunkTranslationClient {
                 connection = (URL("$base/audio-translate").openConnection() as HttpURLConnection).apply {
                     requestMethod = "POST"
                     connectTimeout = 6000
-                    readTimeout = 65000
+                    readTimeout = 30000
                     doOutput = true
                     setRequestProperty("Content-Type", "application/json; charset=utf-8")
                     setRequestProperty("Accept", "application/json")
@@ -104,11 +114,18 @@ object AudioChunkTranslationClient {
                 val translated = payload.optString("translated_text").trim()
                 val transcript = payload.optString("transcript").trim()
                 val sourceLanguage = payload.optString("source_language", "und").trim()
-                deliverInOrder(
-                    requestId,
-                    callback,
-                    Result.success(AudioSubtitleResult(transcript, translated, sourceLanguage))
-                )
+                if (!sessionIsCurrent()) {
+                    deliverInOrder(
+                        requestId, callback,
+                        Result.failure(IllegalStateException("Audio session changed; old result ignored."))
+                    )
+                } else {
+                    deliverInOrder(
+                        requestId,
+                        callback,
+                        Result.success(AudioSubtitleResult(transcript, translated, sourceLanguage))
+                    )
+                }
             } catch (error: Exception) {
                 deliverInOrder(requestId, callback, Result.failure(error))
             } finally {
