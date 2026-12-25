@@ -1,18 +1,22 @@
 import {authorized} from "./_shared.mjs";
-
-export default async function handler(req,res) {
+const clean=(v)=>String(v||"").trim().replace(/\/+$/,"");
+async function check(base,key){
+  if(!base) return {configured:false,ready:false,status:"not_configured"};
+  try{
+    const r=await fetch(base+"/health",{headers:{"x-api-key":key},signal:AbortSignal.timeout(12000)});
+    const data=await r.json().catch(()=>({}));
+    return {configured:true,http_status:r.status,...data,ready:r.ok&&data.ready===true};
+  }catch(error){return {configured:true,ready:false,status:"unreachable",reason:error?.name==="TimeoutError"?"timeout":"connection_failed"};}
+}
+export default async function handler(req,res){
   if(req.method!=="GET") return res.status(405).json({detail:"Method not allowed"});
   if(!authorized(req)) return res.status(401).json({detail:"Invalid LiveSub client key"});
-  const clientKeyConfigured=Boolean(String(process.env.LIVESUB_API_KEY||"").trim());
-  const groqKeyConfigured=Boolean(String(process.env.GROQ_API_KEY||"").trim());
-  const ready=clientKeyConfigured&&groqKeyConfigured;
-  return res.status(ready?200:503).json({
-    status:ready?"configured":"missing_configuration",
-    ready,
-    translation_mode:"groq_whisper_plus_groq_llm",
-    services:{
-      groq:{configured:groqKeyConfigured,asr_model:String(process.env.GROQ_ASR_MODEL||"whisper-large-v3"),translation_model:String(process.env.GROQ_TRANSLATION_MODEL||"openai/gpt-oss-20b")}
-    },
-    detail:ready?"Groq API credentials are configured. Live requests still need an API test.":"Set GROQ_API_KEY in Vercel server environment."
-  });
+  const key=String(process.env.LIVESUB_API_KEY||"").trim();
+  if(!key) return res.status(503).json({ready:false,detail:"LIVESUB_API_KEY is not configured in Vercel"});
+  const [whisper,translation]=await Promise.all([
+    check(clean(process.env.LIVESUB_WHISPER_SERVER_URL),key),
+    check(clean(process.env.LIVESUB_TRANSLATION_SERVER_URL),key)
+  ]);
+  const ready=whisper.ready&&translation.ready;
+  return res.status(ready?200:503).json({status:ready?"ok":"disconnected",ready,translation_mode:"whisper_plus_hymt3",services:{whisper,translation},detail:ready?"Whisper and Hy-MT3 hosts are ready":"One or both AI hosts are not configured or ready"});
 }
