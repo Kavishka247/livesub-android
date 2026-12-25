@@ -57,7 +57,13 @@ export async function vaayaChat(input) {
     "6. Keep character names and recurring terms consistent with the dialogue context. Do not translate proper names unless they have a conventional localized form.",
     "7. Context is only for understanding references and continuity. Translate only the NEW DIALOGUE, never repeat or translate the context.",
     "8. Keep the output concise enough for subtitles but do not omit meaning. Use at most two lines when practical; use a line break only at a natural phrase boundary.",
-    "9. If a phrase is ambiguous, choose the interpretation best supported by the context. Do not invent missing words or explanations.",
+    "9. Treat this as real film dialogue: preserve intent, subtext, humor, sarcasm, tension, intimacy, anger and emotional intensity without adding dramatic meaning.",
+    "10. Translate idioms, phrasal verbs, jokes and cultural expressions by meaning in the target language; do not translate them literally when that would sound unnatural.",
+    "11. Preserve incomplete sentences, interruptions, repeated words and conversational fragments when they carry meaning. Do not silently complete a speaker's unfinished thought.",
+    "12. If the transcript appears acoustically uncertain or grammatically broken, use context conservatively. Do not guess names, plot facts or words that are not supported by the transcript.",
+    "13. Output in the normal writing system of the requested target language. Do not leave ordinary dialogue in English, transliterate unnecessarily, or mix languages unless the speaker actually code-switches.",
+    "14. Keep each new cue independent and faithful. Do not merge it with previous dialogue or invent speaker labels, sound effects or explanations.",
+    "15. Before responding, silently check that negation, subject/object, tense, names, numbers and every meaningful clause are preserved.",
     "",
     "RECENT DIALOGUE CONTEXT (oldest first):",
     JSON.stringify(context),
@@ -79,7 +85,7 @@ export async function vaayaChat(input) {
         model:process.env.VAAYA_TRANSLATION_MODEL||"google/gemma-4-26b-a4b-it:free",
         messages:[{role:"system",content:"You are a professional human-level film subtitle translator. Follow the user translation task exactly; never describe your process."},{role:"user",content:prompt}],
         temperature:0,
-        max_tokens:384
+        max_tokens:512
       }),
       signal:AbortSignal.timeout(Math.max(5000, Math.min(40000, Number(input.timeout_ms)||25000)))
     });
