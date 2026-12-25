@@ -37,7 +37,7 @@ object AudioChunkTranslationClient {
                     setRequestProperty("X-API-Key", apiKey)
                 }
                 connection.outputStream.use {
-                    it.write("{\\"warmup\\":true}".toByteArray(StandardCharsets.UTF_8))
+                    it.write("{\"warmup\":true}".toByteArray(StandardCharsets.UTF_8))
                 }
                 // A 200 confirms the warm-up path; errors are intentionally
                 // ignored because this is only an optimization.
