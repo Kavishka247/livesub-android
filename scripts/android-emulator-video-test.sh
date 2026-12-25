@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
 set -euo pipefail
-
-APK="${1:?APK path required}"
-API_KEY="${LIVESUB_API_KEY:?GitHub Actions secret LIVESUB_API_KEY is required}"
-SERVER="${LIVESUB_SERVER_URL:-https://livesub-translation.vercel.app/api}"
-VIDEO_URL="${VIDEO_TEST_URL:-https://diffio.ai/media/press/remove-background-noise-from-outdoor-interview-video_editorial_30s.mp4?v=ea8d8aab33}"
+APK="$1"
+API_KEY="$LIVESUB_API_KEY"
+SERVER="$LIVESUB_SERVER_URL"
+VIDEO_URL="$VIDEO_TEST_URL"
 PKG="com.livesub.app"
-OUT="${RUNNER_TEMP:-/tmp}/livesub-emulator-test"
+OUT="$RUNNER_TEMP/livesub-emulator-test"
 mkdir -p "$OUT"
+if [ -z "$API_KEY" ]; then echo "FAIL: GitHub Actions secret LIVESUB_API_KEY is missing."; exit 1; fi
 
 adb wait-for-device
 adb install -r "$APK"
@@ -23,21 +23,18 @@ dump_ui() {
   adb pull /sdcard/livesub-ui.xml "$OUT/ui.xml" >/dev/null 2>&1 || true
 }
 tap_text() {
-  local needle="$1"
   dump_ui
-  python3 - "$OUT/ui.xml" "$needle" <<'PY' > "$OUT/point"
-import sys, xml.etree.ElementTree as ET
+  python3 - "$OUT/ui.xml" "$1" <<'PY' > "$OUT/point"
+import sys, xml.etree.ElementTree as ET, re
 root=ET.parse(sys.argv[1]).getroot()
 needle=sys.argv[2].lower()
 for node in root.iter("node"):
-    text=(node.attrib.get("text","")+" "+node.attrib.get("content-desc","")).lower()
-    if needle in text and node.attrib.get("clickable")=="true":
-        b=node.attrib.get("bounds","")
-        import re
-        m=re.fullmatch(r"\[(\d+),(\d+)\]\\[(\d+),(\d+)\]",b)
+    label=(node.attrib.get("text","")+" "+node.attrib.get("content-desc","")).lower()
+    if needle in label and node.attrib.get("clickable")=="true":
+        m=re.fullmatch(r"\[(\d+),(\d+)\]\[(\d+),(\d+)\]",node.attrib.get("bounds",""))
         if m:
-            x1,y1,x2,y2=map(int,m.groups())
-            print((x1+x2)//2,(y1+y2)//2)
+            a,b,c,d=map(int,m.groups())
+            print((a+c)//2,(b+d)//2)
             raise SystemExit(0)
 raise SystemExit(1)
 PY
@@ -47,53 +44,60 @@ PY
 }
 type_text() { adb shell input text "$(printf '%s' "$1" | sed 's/ /%s/g; s/[&<>]//g')"; }
 
-# Save the real production endpoint and the repository secret inside the test emulator.
 tap_text "Configure LiveSub AI server"
 dump_ui
 python3 - "$OUT/ui.xml" <<'PY' > "$OUT/edit-bounds"
 import sys,xml.etree.ElementTree as ET,re
 root=ET.parse(sys.argv[1]).getroot()
 for n in root.iter("node"):
- if n.attrib.get("class","").endswith("EditText"):
-  m=re.fullmatch(r"\[(\d+),(\d+)\]\\[(\d+),(\d+)\]",n.attrib.get("bounds",""))
-  if m:
-   a,b,c,d=map(int,m.groups()); print((a+c)//2,(b+d)//2)
+    if n.attrib.get("class","").endswith("EditText"):
+        m=re.fullmatch(r"\[(\d+),(\d+)\]\[(\d+),(\d+)\]",n.attrib.get("bounds",""))
+        if m:
+            a,b,c,d=map(int,m.groups())
+            print((a+c)//2,(b+d)//2)
 PY
-mapfile -t FIELDS < "$OUT/edit-bounds"
-if [ "${#FIELDS[@]}" -lt 2 ]; then echo "Could not find server/key fields in LiveSub settings"; exit 1; fi
-read -r x y <<< "${FIELDS[0]}"; adb shell input tap "$x" "$y"; type_text "$SERVER"
-read -r x y <<< "${FIELDS[1]}"; adb shell input tap "$x" "$y"; type_text "$API_KEY"
+if [ "$(wc -l < "$OUT/edit-bounds")" -lt 2 ]; then
+  echo "FAIL: Could not locate LiveSub server and API-key fields." | tee "$OUT/result.txt"
+  exit 1
+fi
+read -r x y < "$OUT/edit-bounds"; adb shell input tap "$x" "$y"; type_text "$SERVER"
+read -r x y < <(sed -n '2p' "$OUT/edit-bounds"); adb shell input tap "$x" "$y"; type_text "$API_KEY"
 tap_text "Save"
-adb shell input swipe 520 850 520 250 450 || true\nadb shell input swipe 520 850 520 250 450 || true\ntap_text "Translate audio from video apps"
-tap_text "Allow and continue"
 
-# Approve Android's one-session playback-capture prompt.
-for attempt in $(seq 1 12); do
-  if tap_text "Start now" 2>/dev/null || tap_text "Start recording" 2>/dev/null || tap_text "Start" 2>/dev/null; then break; fi
+adb shell input swipe 520 850 520 250 450 || true
+adb shell input swipe 520 850 520 250 450 || true
+tap_text "Translate audio from video apps"
+tap_text "Allow and continue"
+for attempt in $(seq 1 15); do
+  if tap_text "Start now" 2>/dev/null || tap_text "Start recording" 2>/dev/null; then break; fi
   sleep 1
 done
 sleep 4
 
-# Play an actual video in a separate app so Android playback capture is exercised.
-adb shell am start -a android.intent.action.VIEW -d "$VIDEO_URL" -t "video/mp4"
-sleep 45
+if ! adb shell pm list packages | grep -q "com.android.chrome"; then
+  echo "FAIL: Chrome is unavailable in the emulator." | tee "$OUT/result.txt"
+  exit 1
+fi
+adb shell am start -a android.intent.action.VIEW -d "$VIDEO_URL" -t "video/mp4" -p com.android.chrome
+sleep 35
 
 adb logcat -d -v time > "$OUT/logcat.txt"
 adb shell dumpsys activity services "$PKG" > "$OUT/services.txt"
 adb shell dumpsys window windows > "$OUT/windows.txt"
 adb shell screencap -p /sdcard/livesub-test.png
 adb pull /sdcard/livesub-test.png "$OUT/livesub-emulator.png" >/dev/null
-
-# Require a visible LiveSub overlay and a translated subtitle, not merely a successful APK install.
 dump_ui
-cp "$OUT/ui.xml" "$OUT/final-ui.xml" || true
-if ! grep -qi "com.livesub.app" "$OUT/windows.txt"; then
-  echo "FAIL: LiveSub overlay window was not found." | tee "$OUT/result.txt"
+
+if ! grep -qi "$PKG" "$OUT/windows.txt"; then
+  echo "FAIL: LiveSub overlay/service window was not found." | tee "$OUT/result.txt"
   exit 1
 fi
-if grep -Eqi "LiveSub AI is listening|waiting for speech|Listening through microphone" "$OUT/final-ui.xml"; then
-  echo "FAIL: overlay exists but no translated subtitle appeared during real video playback." | tee "$OUT/result.txt"
+if ! grep -q "Audio chunk submitted" "$OUT/logcat.txt"; then
+  echo "FAIL: video played, but LiveSub captured no playback-audio chunks." | tee "$OUT/result.txt"
   exit 1
 fi
-echo "PASS: video playback ran, LiveSub overlay was present, and the overlay advanced beyond its initial listening state." | tee "$OUT/result.txt"
-echo "Artifacts: $OUT"
+if ! grep -q "Translated subtitle" "$OUT/logcat.txt"; then
+  echo "FAIL: playback audio reached LiveSub, but no translated subtitle returned from the AI server." | tee "$OUT/result.txt"
+  exit 1
+fi
+echo "PASS: real human-speech video played; LiveSub captured audio and received a translated subtitle." | tee "$OUT/result.txt"
