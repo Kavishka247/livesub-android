@@ -1,4 +1,4 @@
-name: LiveSub quality checks and Android APK
+name: LiveSub quality checks, APK, and real-video playback
 
 on:
   push:
