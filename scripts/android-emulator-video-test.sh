@@ -1,16 +1,19 @@
 #!/usr/bin/env bash
 set -euo pipefail
 APK="$1"
+PLAYER_APK="$2"
 API_KEY="$LIVESUB_API_KEY"
 SERVER="$LIVESUB_SERVER_URL"
 VIDEO_URL="$VIDEO_TEST_URL"
 PKG="com.livesub.app"
+PLAYER_PKG="com.livesub.testplayer"
 OUT="$RUNNER_TEMP/livesub-emulator-test"
 mkdir -p "$OUT"
 if [ -z "$API_KEY" ]; then echo "FAIL: GitHub Actions secret LIVESUB_API_KEY is missing."; exit 1; fi
 
 adb wait-for-device
 adb install -r "$APK"
+adb install -r "$PLAYER_APK"
 adb shell pm grant "$PKG" android.permission.RECORD_AUDIO
 adb shell pm grant "$PKG" android.permission.POST_NOTIFICATIONS || true
 adb shell appops set "$PKG" SYSTEM_ALERT_WINDOW allow
@@ -74,11 +77,9 @@ for attempt in $(seq 1 15); do
 done
 sleep 4
 
-if ! adb shell pm list packages | grep -q "com.android.chrome"; then
-  echo "FAIL: Chrome is unavailable in the emulator." | tee "$OUT/result.txt"
-  exit 1
-fi
-adb shell am start -a android.intent.action.VIEW -d "$VIDEO_URL" -t "video/mp4" -p com.android.chrome
+# The helper is a separate Android package with USAGE_MEDIA, so playback capture
+# tests real inter-app audio rather than microphone or same-process audio.
+adb shell am start -n "$PLAYER_PKG/.MainActivity" --es url "$VIDEO_URL"
 sleep 35
 
 adb logcat -d -v time > "$OUT/logcat.txt"
@@ -92,6 +93,10 @@ if ! grep -qi "$PKG" "$OUT/windows.txt"; then
   echo "FAIL: LiveSub overlay/service window was not found." | tee "$OUT/result.txt"
   exit 1
 fi
+if ! grep -q "Real human-speech video prepared" "$OUT/logcat.txt"; then
+  echo "FAIL: separate test player did not start the speech video." | tee "$OUT/result.txt"
+  exit 1
+fi
 if ! grep -q "Audio chunk submitted" "$OUT/logcat.txt"; then
   echo "FAIL: video played, but LiveSub captured no playback-audio chunks." | tee "$OUT/result.txt"
   exit 1
@@ -100,4 +105,4 @@ if ! grep -q "Translated subtitle" "$OUT/logcat.txt"; then
   echo "FAIL: playback audio reached LiveSub, but no translated subtitle returned from the AI server." | tee "$OUT/result.txt"
   exit 1
 fi
-echo "PASS: real human-speech video played; LiveSub captured audio and received a translated subtitle." | tee "$OUT/result.txt"
+echo "PASS: real human-speech video played in a separate app; LiveSub captured audio and received a translated subtitle." | tee "$OUT/result.txt"
