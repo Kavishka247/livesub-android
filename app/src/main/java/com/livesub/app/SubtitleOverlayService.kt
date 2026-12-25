@@ -333,11 +333,11 @@ class SubtitleOverlayService : Service() {
 
             playbackThread = Thread({
                 val readBuffer = ByteArray(4096)
-                // 2.2-second windows start subtitle requests sooner than the old
-                // 3-second windows. Keep a short 0.35-second overlap for words
-                // crossing boundaries without repeatedly sending long old audio.
-                val chunkSize = (SAMPLE_RATE * 2 * 2.2).toInt()
-                val overlapBytes = (SAMPLE_RATE * 2 * 0.35).toInt()
+                // Longer windows preserve more complete dialogue for Whisper and
+                // the context-aware subtitle translator. A short overlap protects
+                // words that cross a chunk boundary without replaying much old audio.
+                val chunkSize = (SAMPLE_RATE * 2 * 4.0).toInt()
+                val overlapBytes = (SAMPLE_RATE * 2 * 0.65).toInt()
                 val chunk = ByteArray(chunkSize)
                 var filled = 0
                 try {
