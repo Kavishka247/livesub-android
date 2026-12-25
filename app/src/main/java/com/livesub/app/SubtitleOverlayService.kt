@@ -342,8 +342,8 @@ class SubtitleOverlayService : Service() {
                 val readBuffer = ByteArray(4096)
                 // Start the first Whisper request quickly, then retain a small
                 // overlap so words crossing a window boundary are not clipped.
-                val chunkSize = (SAMPLE_RATE * 2 * 2.2).toInt()
-                val overlapBytes = (SAMPLE_RATE * 2 * 0.35).toInt()
+                val chunkSize = (SAMPLE_RATE * 2 * 1.8).toInt()
+                val overlapBytes = (SAMPLE_RATE * 2 * 0.25).toInt()
                 val chunk = ByteArray(chunkSize)
                 var filled = 0
                 try {
