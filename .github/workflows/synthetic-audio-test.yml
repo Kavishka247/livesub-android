@@ -1,0 +1,42 @@
+name: LiveSub synthetic speech pipeline test
+
+on:
+  workflow_dispatch:
+    inputs:
+      target_language:
+        description: "Subtitle target language"
+        required: true
+        default: "Sinhala"
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  synthetic-audio-test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+      - name: Install audio tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg espeak-ng
+      - name: Test synthetic speech through the real LiveSub API
+        env:
+          SYNTHETIC_TEST: "true"
+          TARGET_LANGUAGE: ${{ inputs.target_language }}
+          LIVESUB_SERVER_URL: https://livesub-translation.vercel.app/api
+          LIVESUB_API_KEY: ${{ secrets.LIVESUB_API_KEY }}
+        run: node scripts/audio-translation-test.mjs
+      - name: Upload test report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: livesub-synthetic-audio-report
+          path: |
+            livesub-audio-test-report.md
+            livesub-audio-test-report.json
+          if-no-files-found: ignore
+          retention-days: 7
