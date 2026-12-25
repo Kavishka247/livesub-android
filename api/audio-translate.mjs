@@ -61,7 +61,7 @@ export default async function handler(req,res){
       method:"POST",
       headers:{authorization:"Bearer "+key},
       body:form,
-      signal:AbortSignal.timeout(50000)
+      signal:AbortSignal.timeout(35000)
     });
     const asr=await asrResponse.json().catch(()=>({}));
     if(!asrResponse.ok) return res.status(asrResponse.status).json({detail:asr?.error?.message||asr?.detail||"Vaaya Whisper transcription failed",stage:"whisper"});
@@ -76,7 +76,8 @@ export default async function handler(req,res){
       target_language:input.target_language,
       source_language:source,
       recent_context:recentContext,
-      glossary:input.glossary||{}
+      glossary:input.glossary||{},
+      timeout_ms:20000
     });
     if(!translated.ok) return res.status(translated.status).json({...translated.data,stage:"translation",transcript,source_language:source});
     return res.status(200).json({...translated.data,transcript,raw_transcript:rawTranscript,source_language:source,speech_detected:true,translation_mode:"vaaya_whisper_plus_gemma",asr_segments:asr.segments||[]});
