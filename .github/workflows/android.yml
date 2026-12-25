@@ -36,6 +36,8 @@ jobs:
           node-version: "22"
       - name: Check real-audio test runner syntax
         run: node --check scripts/audio-translation-test.mjs
+      - name: Check Android real-video test runner syntax
+        run: bash -n scripts/android-emulator-video-test.sh
       - name: Run audio overlap regression tests
         run: node --test api/audio-overlap.test.mjs
       - name: Bundle Cloudflare Worker without deploying
