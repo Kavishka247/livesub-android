@@ -16,7 +16,7 @@ from fastapi import FastAPI, HTTPException, Header
 from pydantic import BaseModel, Field
 from transformers import AutoModelForSeq2SeqLM, AutoTokenizer
 
-MODEL_ID = os.getenv("LIVESUB_MODEL_ID", "google/madlad400-3b-mt")
+MODEL_ID = os.getenv("LIVESUB_MODEL_ID", "/models/madlad400-3b-mt")
 MAX_INPUT_CHARS = int(os.getenv("LIVESUB_MAX_INPUT_CHARS", "1200"))
 MAX_NEW_TOKENS = int(os.getenv("LIVESUB_MAX_NEW_TOKENS", "256"))
 MAX_SOURCE_TOKENS = int(os.getenv("LIVESUB_MAX_SOURCE_TOKENS", "384"))
@@ -58,12 +58,12 @@ async def lifespan(app: FastAPI):
     global tokenizer, model, device, asr_model
     device = "cuda" if torch.cuda.is_available() else "cpu"
     try:
-        tokenizer = AutoTokenizer.from_pretrained(MODEL_ID, local_files_only=os.getenv("LIVESUB_LOCAL_MODEL_ONLY", "false").lower() == "true")
+        tokenizer = AutoTokenizer.from_pretrained(MODEL_ID, local_files_only=True)
         model = AutoModelForSeq2SeqLM.from_pretrained(
             MODEL_ID,
-            torch_dtype="auto",
+            torch_dtype=torch.float16 if torch.cuda.is_available() else torch.float32,
             device_map="auto",
-            local_files_only=os.getenv("LIVESUB_LOCAL_MODEL_ONLY", "false").lower() == "true",
+            local_files_only=True,
         )
         model.eval()
         from faster_whisper import WhisperModel
