@@ -47,6 +47,22 @@ export default async function handler(req,res){
   try{warmupInput=typeof req.body==="object"&&req.body!==null?req.body:JSON.parse(req.body||"{}");}
   catch{return res.status(400).json({detail:"Invalid JSON body"});}
   if(warmupInput?.warmup===true) return res.status(200).json({ready:true,warmed:true});
+  const selfHostedUrl=String(process.env.LIVESUB_TRANSLATION_SERVER_URL||"").trim().replace(/\\/+$/, "");
+  const selfHostedKey=String(process.env.LIVESUB_API_KEY||"").trim();
+  if(selfHostedUrl && selfHostedKey){
+    try{
+      const upstream=await fetch(selfHostedUrl+"/audio-translate",{
+        method:"POST",
+        headers:{"content-type":"application/json","x-api-key":selfHostedKey},
+        body:JSON.stringify(input),
+        signal:AbortSignal.timeout(65000)
+      });
+      const payload=await upstream.json().catch(()=>({detail:"Self-hosted LiveSub server returned invalid JSON"}));
+      return res.status(upstream.status).json(payload);
+    }catch(error){
+      return res.status(504).json({detail:"Could not reach the self-hosted LiveSub Whisper + MADLAD server.",reason:error?.name==="TimeoutError"?"upstream_timeout":"upstream_connection_failed"});
+    }
+  }
   const key=String(process.env.VAAYA_API_KEY||"").trim();
   if(!key) return res.status(503).json({ready:false,detail:"Add VAAYA_API_KEY to Vercel environment variables"});
   let input;
