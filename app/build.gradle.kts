@@ -6,6 +6,7 @@ plugins {
 android {
     namespace = "com.livesub.app"
     compileSdk = 35
+    ndkVersion = "27.0.12077973"
 
     buildFeatures {
         buildConfig = true
@@ -19,6 +20,23 @@ android {
         targetSdk = 35
         versionCode = 11
         versionName = "2.1"
+
+        ndk {
+            abiFilters += listOf("arm64-v8a", "armeabi-v7a")
+        }
+
+        externalNativeBuild {
+            cmake {
+                cppFlags += listOf("-std=c++17")
+            }
+        }
+    }
+
+    externalNativeBuild {
+        cmake {
+            path = file("src/main/cpp/CMakeLists.txt")
+            version = "3.22.1"
+        }
     }
 
     compileOptions {
