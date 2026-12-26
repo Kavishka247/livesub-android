@@ -18,7 +18,7 @@ const MAX_DEVICE_ID = 128;
 function json(data: unknown, status = 200): Response {
   return new Response(JSON.stringify(data), {
     status,
-    headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" },
+    headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store", "access-control-allow-origin": "*" },
   });
 }
 
@@ -64,7 +64,7 @@ export default {
     let input: Input;
     try { input = await request.json() as Input; } catch { return json({ detail: "Invalid JSON body" }, 400); }
     const target = String(input.target_language || "").trim().toLowerCase().split("-")[0];
-    if (!target) return json({ detail: "target_language is required" }, 422);
+    if (!/^[a-z]{2,12}$/.test(target)) return json({ detail: "target_language is required" }, 422);
     if (typeof input.audio_base64 !== "string" || !input.audio_base64.trim()) return json({ detail: "audio_base64 is required" }, 422);
 
     let audio: { wav: string; seconds: number };
@@ -106,7 +106,7 @@ export default {
         translated_text: translated,
         transcript,
         raw_transcript: transcript,
-        source_language: asr?.language || source || "und",
+        source_language: source !== "auto" && source !== "und" ? source : "und",
         speech_detected: true,
         translation_mode: "public_test_whisper_gemma4",
         asr_model: ASR_MODEL,
@@ -129,14 +129,16 @@ export class DailyQuota {
     const deviceId = String(body.deviceId || "");
     const seconds = Number(body.audioSeconds || 0);
     if (!deviceId || !Number.isFinite(seconds) || seconds <= 0 || seconds > 28) return json({ detail: "Invalid quota reservation" }, 400);
-    const day = new Date().toISOString().slice(0, 10);
+    const now = new Date();
+    const day = now.toISOString().slice(0, 10);
+    const resetAt = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + 1)).toISOString();
     return this.state.storage.transaction(async tx => {
       const current = await tx.get<any>("usage");
       const usage = current?.day === day ? current : { day, totalSeconds: 0, devices: {} as Record<string, number> };
       const deviceSeconds = Number(usage.devices[deviceId] || 0);
       const deviceLimit = 120;
       const globalLimit = 900;
-      if (deviceSeconds + seconds > deviceLimit) return json({ error: "daily_device_limit", detail: "Free daily limit reached for this device. Try again after the UTC daily reset.", used_seconds: Math.floor(deviceSeconds), limit_seconds: deviceLimit, reset_utc: day + "T24:00:00Z" }, 429);
+      if (deviceSeconds + seconds > deviceLimit) return json({ error: "daily_device_limit", detail: "Free daily limit reached for this device. Try again after the UTC daily reset.", used_seconds: Math.floor(deviceSeconds), limit_seconds: deviceLimit, reset_utc: resetAt }, 429);
       if (usage.totalSeconds + seconds > globalLimit) return json({ error: "daily_public_limit", detail: "LiveSub public free quota is used up for today. Please try again after the UTC daily reset.", limit_seconds: globalLimit, reset_utc: day + "T24:00:00Z" }, 429);
       usage.devices[deviceId] = deviceSeconds + seconds;
       usage.totalSeconds += seconds;
