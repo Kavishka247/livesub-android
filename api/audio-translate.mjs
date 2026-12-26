@@ -76,7 +76,7 @@ export default async function handler(req,res){
     if(!asrResponse.ok) return res.status(asrResponse.status).json({detail:asr?.error?.message||asr?.detail||"Vaaya Whisper transcription failed",stage:"whisper"});
     const rawTranscript=String(asr.text||"").trim();
     const source=(requestedSource && requestedSource!=="auto" && requestedSource!=="und" ? requestedSource : String(asr.language||"und").toLowerCase().slice(0,8));
-    if(!rawTranscript) return res.status(200).json({translated_text:"",transcript:"",source_language:source,speech_detected:false,translation_mode:(String(process.env.TRANSLATION_PROVIDER||"vaaya").toLowerCase()==="translategemma"?"whisper_plus_translategemma":"vaaya_whisper_plus_gemma")});
+    if(!rawTranscript) return res.status(200).json({translated_text:"",transcript:"",source_language:source,speech_detected:false,translation_mode:((String(process.env.TRANSLATION_PROVIDER||"vaaya").toLowerCase().startsWith("translategemma"))?"whisper_plus_translategemma":"vaaya_whisper_plus_gemma")});
     const recentContext=Array.isArray(input.recent_context)?input.recent_context.slice(-6):[];
     const transcript=removeLeadingOverlap(rawTranscript,recentContext);
     if(!transcript) return res.status(200).json({translated_text:"",transcript:"",raw_transcript:rawTranscript,source_language:source,speech_detected:false,duplicate_overlap:true,translation_mode:(String(process.env.TRANSLATION_PROVIDER||"vaaya").toLowerCase()==="translategemma"?"whisper_plus_translategemma":"vaaya_whisper_plus_gemma")});
@@ -88,7 +88,9 @@ export default async function handler(req,res){
       glossary:input.glossary||{},
       timeout_ms:20000
     };
-    const translated=String(process.env.TRANSLATION_PROVIDER||"vaaya").toLowerCase()==="translategemma"
+    const translationProvider=String(process.env.TRANSLATION_PROVIDER||"vaaya").toLowerCase();
+    const useTranslateGemma=translationProvider==="translategemma"||translationProvider==="translategemma_gradio";
+    const translated=useTranslateGemma
       ? await translateWithTranslateGemma(translationInput)
       : await vaayaChat(translationInput);
     if(!translated.ok) return res.status(translated.status).json({...translated.data,stage:"translation",transcript,source_language:source});
