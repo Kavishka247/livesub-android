@@ -2,6 +2,13 @@ name: LiveSub real-video Android emulator test
 
 on:
   workflow_dispatch:
+  push:
+    branches: [ main ]
+    paths:
+      - ".github/workflows/android-emulator-video-test.yml"
+      - "scripts/android-emulator-video-test.sh"
+      - "testplayer/**"
+      - "app/**"
 
 permissions:
   contents: read
@@ -22,14 +29,15 @@ jobs:
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
-      - name: Build LiveSub APK
-        run: gradle assembleDebug --no-daemon
-      - name: Run LiveSub with a real video on Android emulator
+      - name: Build LiveSub and test-player APKs
+        run: |
+          gradle assembleDebug :testplayer:assembleDebug --no-daemon
+      - name: Run LiveSub with a real speech video on Android emulator
         uses: reactivecircus/android-emulator-runner@v2
         env:
           LIVESUB_API_KEY: ${{ secrets.LIVESUB_API_KEY }}
           LIVESUB_SERVER_URL: https://livesub-translation.vercel.app/api
-          VIDEO_TEST_URL: https://storage.googleapis.com/gtv-videos-bucket/sample/BigBuckBunny.mp4
+          VIDEO_TEST_URL: https://diffio.ai/media/press/remove-background-noise-from-outdoor-interview-video_editorial_30s.mp4?v=ea8d8aab33
         with:
           api-level: 35
           target: google_apis
@@ -38,7 +46,7 @@ jobs:
           disable-animations: true
           script: |
             chmod +x scripts/android-emulator-video-test.sh
-            scripts/android-emulator-video-test.sh app/build/outputs/apk/debug/app-debug.apk
+            scripts/android-emulator-video-test.sh app/build/outputs/apk/debug/app-debug.apk testplayer/build/outputs/apk/debug/testplayer-debug.apk
       - name: Upload emulator evidence
         if: always()
         uses: actions/upload-artifact@v4
