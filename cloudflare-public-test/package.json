@@ -7,7 +7,7 @@
     "build": "wrangler deploy --dry-run --outdir=dist"
   },
   "devDependencies": {
-    "@cloudflare/workers-types": "^4.20261226.0",
+    "@cloudflare/workers-types": "latest",
     "typescript": "^5.9.3",
     "wrangler": "^4.54.0"
   }
