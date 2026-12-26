@@ -16,6 +16,6 @@ export default async function handler(req,res){
       whisper:{provider:"Vaaya Whisper Large v3 Turbo",configured:vaaya},
       translation:{provider:provider==="translategemma"?(process.env.TRANSLATEGEMMA_MODEL||"google/translategemma-4b-it"):(process.env.VAAYA_TRANSLATION_MODEL||"google/gemma-4-26b-a4b-it:free"),configured:provider==="translategemma"?tg:vaaya}
     },
-    detail:vaaya?"Vaaya API key is configured; run a live audio test to verify inference.":"Add VAAYA_API_KEY in Vercel environment variables."
+    detail:provider==="translategemma"?(tg?"TranslateGemma endpoint is configured; run a live inference test.":"Set TRANSLATEGEMMA_BASE_URL to a running TranslateGemma server."):(vaaya?"Vaaya API key is configured; run a live audio test to verify inference.":"Add VAAYA_API_KEY in Vercel environment variables.")
   });
 }
