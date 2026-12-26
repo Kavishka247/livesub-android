@@ -1,0 +1,26 @@
+name: TranslateGemma integration syntax checks
+
+on:
+  push:
+    branches:
+      - translategemma-integration-test
+    paths:
+      - "api/**"
+      - "deploy/hf-zerogpu/**"
+      - ".github/workflows/translategemma-integration-check.yml"
+
+jobs:
+  syntax:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+      - name: Check JavaScript syntax
+        run: |
+          node --check api/_translategemma.mjs
+          node --check api/audio-translate.mjs
+          node --check api/health.mjs
+      - name: Check Python syntax
+        run: python -m py_compile deploy/hf-zerogpu/app.py
