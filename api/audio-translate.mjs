@@ -47,7 +47,8 @@ export default async function handler(req,res){
   try{warmupInput=typeof req.body==="object"&&req.body!==null?req.body:JSON.parse(req.body||"{}");}
   catch{return res.status(400).json({detail:"Invalid JSON body"});}
   if(warmupInput?.warmup===true) return res.status(200).json({ready:true,warmed:true});
-  const selfHostedUrl=String(process.env.LIVESUB_TRANSLATION_SERVER_URL||"").trim().replace(/\\/+$/, "");
+  const input=warmupInput;
+  const selfHostedUrl=String(process.env.LIVESUB_TRANSLATION_SERVER_URL||"").trim().replace(/\/+$/, "");
   const selfHostedKey=String(process.env.LIVESUB_API_KEY||"").trim();
   if(selfHostedUrl && selfHostedKey){
     try{
@@ -65,9 +66,6 @@ export default async function handler(req,res){
   }
   const key=String(process.env.VAAYA_API_KEY||"").trim();
   if(!key) return res.status(503).json({ready:false,detail:"Add VAAYA_API_KEY to Vercel environment variables"});
-  let input;
-  try{input=typeof req.body==="object"&&req.body!==null?req.body:JSON.parse(req.body||"{}");}
-  catch{return res.status(400).json({detail:"Invalid JSON body"});}
   if(typeof input.audio_base64!=="string"||!input.audio_base64.trim()) return res.status(422).json({detail:"audio_base64 is required"});
   if(typeof input.target_language!=="string"||!input.target_language.trim()) return res.status(422).json({detail:"target_language is required"});
   let pcm;
