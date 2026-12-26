@@ -1,0 +1,14 @@
+name = "livesub-public-test"
+main = "src/index.ts"
+compatibility_date = "2026-12-26"
+
+[ai]
+binding = "AI"
+
+[[durable_objects.bindings]]
+name = "DAILY_QUOTA"
+class_name = "DailyQuota"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["DailyQuota"]
