@@ -1,6 +1,6 @@
-"""Self-hosted LiveSub API: Whisper speech recognition plus context-aware Translate Gemma Sub.
+"""Self-hosted LiveSub API: faster-whisper speech recognition plus MADLAD-400 multilingual translation.
 
-Translate Gemma Sub receives recent source dialogue as context. Translation quality still varies by language pair and has not been proven film-grade for LiveSub.
+MADLAD-400 uses target-language task prefixes (for example, <2si> for Sinhala). Quality and latency must be evaluated on real dialogue before production use.
 """
 import os
 import re
@@ -14,9 +14,9 @@ from typing import Dict, List, Optional
 import torch
 from fastapi import FastAPI, HTTPException, Header
 from pydantic import BaseModel, Field
-from transformers import AutoModelForImageTextToText, AutoTokenizer
+from transformers import AutoModelForSeq2SeqLM, AutoTokenizer
 
-MODEL_ID = os.getenv("LIVESUB_MODEL_ID", "17slever17/translate-gemma-4-sub-e2b")
+MODEL_ID = os.getenv("LIVESUB_MODEL_ID", "google/madlad400-3b-mt")
 MAX_INPUT_CHARS = int(os.getenv("LIVESUB_MAX_INPUT_CHARS", "1200"))
 MAX_NEW_TOKENS = int(os.getenv("LIVESUB_MAX_NEW_TOKENS", "256"))
 MAX_SOURCE_TOKENS = int(os.getenv("LIVESUB_MAX_SOURCE_TOKENS", "384"))
@@ -58,11 +58,12 @@ async def lifespan(app: FastAPI):
     global tokenizer, model, device, asr_model
     device = "cuda" if torch.cuda.is_available() else "cpu"
     try:
-        tokenizer = AutoTokenizer.from_pretrained(MODEL_ID)
-        model = AutoModelForImageTextToText.from_pretrained(
+        tokenizer = AutoTokenizer.from_pretrained(MODEL_ID, local_files_only=os.getenv("LIVESUB_LOCAL_MODEL_ONLY", "false").lower() == "true")
+        model = AutoModelForSeq2SeqLM.from_pretrained(
             MODEL_ID,
             torch_dtype="auto",
             device_map="auto",
+            local_files_only=os.getenv("LIVESUB_LOCAL_MODEL_ONLY", "false").lower() == "true",
         )
         model.eval()
         from faster_whisper import WhisperModel
@@ -95,7 +96,7 @@ def health(x_api_key: Optional[str] = Header(default=None)):
         "model": MODEL_ID,
         "device": device,
         "ready": ready,
-        "translation_mode": "self_hosted_whisper_plus_translate_gemma_sub",
+        "translation_mode": "self_hosted_whisper_plus_madlad400",
         "speech_model": ASR_MODEL_ID,
     }
 
@@ -115,7 +116,7 @@ def translate(request: TranslateRequest, x_api_key: Optional[str] = Header(defau
         raise HTTPException(status_code=422, detail="text must contain non-whitespace characters")
 
     try:
-        translated = run_gemma_translation(
+        translated = run_madlad_translation(
             cue, target, request.source_language, request.recent_context, request.glossary
         )
         return TranslateResponse(
@@ -147,51 +148,26 @@ def language_name(code: Optional[str]) -> str:
     short = raw.replace("_", "-").lower().split("-", 1)[0]
     return LANGUAGE_NAMES.get(short, raw or "automatically detected language")
 
-def gemma_messages(text: str, target: str, source: Optional[str],
-                   recent_context: List[str], glossary: Optional[Dict[str, str]] = None):
-    source_name = language_name(source)
-    target_name = language_name(target)
-    rules = []
-    for key, value in list((glossary or {}).items())[:30]:
-        key, value = str(key).strip()[:80], str(value).strip()[:120]
-        if key and value:
-            rules.append(f"{key} => {value}")
-    system = (
-        f"TASK: Translate {source_name} subtitles into {target_name}.\n"
-        "RULES: Preserve meaning, tone, slang, uncertainty, repetitions, names and incomplete speech. "
-        "Do not invent or omit information. Keep recurring terms consistent.\n"
-        + ("GLOSSARY: " + "; ".join(rules) + "\n" if rules else "")
-        + "STYLE: natural, concise, conversational film subtitles.\n"
-        "Translate only CURRENT_SOURCE. PREVIOUS_SOURCE is context only. "
-        "Return only the final translation without labels or commentary."
-    )
-    previous = "\n".join(str(x).strip()[:400] for x in recent_context[-6:] if str(x).strip())
-    user = (f"[PREVIOUS_SOURCE]\n{previous}\n\n" if previous else "")
-    user += f"[CURRENT_SOURCE]\n{text.strip()}"
-    return [
-        {"role": "system", "content": system},
-        {"role": "user", "content": user},
-    ]
+def madlad_input(text: str, target: str, source: Optional[str],
+                  recent_context: List[str], glossary: Optional[Dict[str, str]] = None) -> str:
+    # MADLAD-400 translation task format: <2xx> followed by source text.
+    # Keep each subtitle cue independent; avoid feeding previous cues into output.
+    return f"<2{target}> {text.strip()}"
 
-def run_gemma_translation(text: str, target: str, source: Optional[str],
-                           recent_context: List[str], glossary: Optional[Dict[str, str]] = None) -> str:
-    messages = gemma_messages(text, target, source, recent_context, glossary)
+def run_madlad_translation(text: str, target: str, source: Optional[str],
+                            recent_context: List[str], glossary: Optional[Dict[str, str]] = None) -> str:
+    prompt = madlad_input(text, target, source, recent_context, glossary)
     with model_lock, torch.inference_mode():
-        inputs = tokenizer.apply_chat_template(
-            messages,
-            add_generation_prompt=True,
-            return_tensors="pt",
-            return_dict=True,
-        ).to(model.device)
+        inputs = tokenizer(prompt, return_tensors="pt").to(model.device)
         output = model.generate(
             **inputs,
             max_new_tokens=MAX_NEW_TOKENS,
+            num_beams=1,
             do_sample=False,
         )
-        generated = output[0, inputs["input_ids"].shape[-1]:]
-        translated = tokenizer.decode(generated, skip_special_tokens=True).strip()
+        translated = tokenizer.decode(output[0], skip_special_tokens=True).strip()
     if not translated:
-        raise ValueError("Translate Gemma returned an empty translation")
+        raise ValueError("MADLAD-400 returned an empty translation")
     return translated
 
 def require_api_key(supplied: Optional[str]):
