@@ -132,6 +132,30 @@ class MainActivity : Activity() {
                 }
             }
         }
+        val downloadWhisper = Button(this).apply {
+            text = "Download offline Whisper speech model"
+            setOnClickListener {
+                val transcriber = try { OnDeviceWhisperTranscriber(this@MainActivity) } catch (error: Exception) {
+                    status.text = "Offline Whisper is unavailable: ${error.message ?: "native library error"}"
+                    return@setOnClickListener
+                }
+                if (transcriber.isModelReady()) {
+                    status.text = "Offline Whisper model is already installed."
+                } else {
+                    isEnabled = false
+                    status.text = "Downloading offline speech model… 0%"
+                    transcriber.downloadModel({ progress ->
+                        runOnUiThread { status.text = "Downloading offline speech model… ${progress}%" }
+                    }) { result ->
+                        runOnUiThread {
+                            isEnabled = true
+                            result.onSuccess { status.text = "Offline Whisper model installed. Video audio can now be transcribed on this phone." }
+                                .onFailure { status.text = "Model download failed: ${it.message ?: "network error"}" }
+                        }
+                    }
+                }
+            }
+        }
         val startMic = Button(this).apply {
             text = "Start using microphone"
             setOnClickListener { startMicrophoneMode() }
@@ -148,7 +172,7 @@ class MainActivity : Activity() {
             }
         }
         status = text("Status: Ready", 14f, 0xFF8FE3B0.toInt())
-        listOf(allow, server, testServer, serverStatus!!, startMic, startPlayback, stop, status).forEach {
+        listOf(allow, server, testServer, serverStatus!!, downloadWhisper, startMic, startPlayback, stop, status).forEach {
             root.addView(it, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin=dp(8) })
         }
         root.addView(text("Video-app audio mode needs Android 13 or newer and your approval of the screen/audio capture prompt. Some apps block capture, so it may not work with every video.", 13f, 0xFFD5DEEA.toInt()))
@@ -224,7 +248,7 @@ class MainActivity : Activity() {
     private fun confirmOnlineTranslation(onContinue: () -> Unit) {
         AlertDialog.Builder(this)
             .setTitle("Allow online AI translation?")
-            .setMessage("Video audio will be sent in short chunks over HTTPS to your configured LiveSub server for speech recognition and translation. Do not use this with private or sensitive conversations.")
+            .setMessage("If the offline Whisper model is installed, speech recognition runs on this phone and audio is not uploaded. Otherwise, video audio is sent in short chunks over HTTPS to your configured LiveSub server. Do not use this with private or sensitive conversations.")
             .setPositiveButton("Allow and continue") { _, _ ->
                 onlineTranslationAllowed = true
                 onContinue()
