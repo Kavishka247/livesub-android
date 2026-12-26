@@ -233,7 +233,7 @@ def audio_translate(request: AudioTranslateRequest, x_api_key: Optional[str] = H
         raise HTTPException(status_code=422, detail="target_language must be a valid short language code")
 
     try:
-        translated = run_gemma_translation(
+        translated = run_madlad_translation(
             recognized, target, detected_source, request.recent_context
         )
     except Exception as exc:
