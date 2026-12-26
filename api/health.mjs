@@ -4,11 +4,6 @@ export default async function handler(req,res){
   if(req.method!=="GET") return res.status(405).json({detail:"Method not allowed"});
   // Public, read-only health status: exposes configuration state only, never secrets.
   const selfHosted=Boolean(String(process.env.LIVESUB_TRANSLATION_SERVER_URL||"").trim());
-  const selfHosted=Boolean(String(process.env.LIVESUB_TRANSLATION_SERVER_URL||"").trim());
-  const selfHosted=Boolean(String(process.env.LIVESUB_TRANSLATION_SERVER_URL||"").trim());
-  const selfHosted=Boolean(String(process.env.LIVESUB_TRANSLATION_SERVER_URL||"").trim());
-  const selfHosted=Boolean(String(process.env.LIVESUB_TRANSLATION_SERVER_URL||"").trim());
-  const selfHosted=Boolean(String(process.env.LIVESUB_TRANSLATION_SERVER_URL||"").trim());
   const vaaya=Boolean(String(process.env.VAAYA_API_KEY||"").trim());
   return res.status(selfHosted||vaaya?200:503).json({
     status:selfHosted?"self_hosted_configured":(vaaya?"configured":"needs_api_key"),
