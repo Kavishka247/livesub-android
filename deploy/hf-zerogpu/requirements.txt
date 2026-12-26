@@ -1,0 +1,5 @@
+gradio==5.23.1
+spaces
+transformers>=4.57.0
+torch
+accelerate
