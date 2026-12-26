@@ -39,7 +39,10 @@ jobs:
           LIVESUB_SERVER_URL: https://livesub-translation.vercel.app/api
           VIDEO_TEST_URL: https://diffio.ai/media/press/remove-background-noise-from-outdoor-interview-video_editorial_30s.mp4?v=ea8d8aab33
         with:
-          api-level: 35
+          api-level: 34
+          force-avd-creation: true
+          emulator-boot-timeout: 900
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -no-boot-anim -noaudio -camera-back none -camera-front none
           target: google_apis
           arch: x86_64
           profile: pixel_2
