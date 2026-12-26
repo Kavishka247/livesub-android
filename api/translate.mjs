@@ -12,7 +12,7 @@ export default async function handler(req,res){
       const upstream=await fetch(base+"/translate",{method:"POST",headers:{"content-type":"application/json","x-api-key":key},body:JSON.stringify(input||{}),signal:AbortSignal.timeout(65000)});
       const payload=await upstream.json().catch(()=>({detail:"Hy-MT3 host returned invalid JSON"}));
       return res.status(upstream.status).json(payload);
-    }catch(error){return res.status(504).json({detail:"Could not reach the Hy-MT3 host.",reason:error?.name==="TimeoutError"?"upstream_timeout":"upstream_connection_failed"});}
+    }catch(error){return res.status(504).json({detail:"Could not reach the self-hosted LiveSub translation server.",reason:error?.name==="TimeoutError"?"upstream_timeout":"upstream_connection_failed"});}
   }
   if(String(process.env.GEMINI_API_KEY||"").trim()){
     const result=await translateWithGemini(input||{});
