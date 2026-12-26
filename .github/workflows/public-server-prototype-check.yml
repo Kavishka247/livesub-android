@@ -1,0 +1,32 @@
+name: LiveSub public-server prototype checks
+
+on:
+  push:
+    branches: [public-server-prototype]
+    paths:
+      - "cloudflare-public-test/**"
+      - ".github/workflows/public-server-prototype-check.yml"
+  pull_request:
+    paths:
+      - "cloudflare-public-test/**"
+      - ".github/workflows/public-server-prototype-check.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: cloudflare-public-test
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: cloudflare-public-test/package.json
+      - run: npm install
+      - run: npm run check
+      - run: npx wrangler deploy --dry-run --outdir=dist
