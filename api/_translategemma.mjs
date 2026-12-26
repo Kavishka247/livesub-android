@@ -62,7 +62,7 @@ async function translateViaGradio(input) {
   const completed=await fetch(base+"/gradio_api/call/translate/"+encodeURIComponent(submission.event_id),{headers,signal:controller});
   const stream=await completed.text();
   if(!completed.ok) return result(false,completed.status,{detail:"Could not retrieve TranslateGemma Gradio result."});
-  const match=stream.match(/event:\s*complete\\s*data:\s*(.+)/s);
+  const match=stream.match(/event:\s*complete\s*data:\s*(.+)/s);
   if(!match) return result(false,504,{detail:"TranslateGemma Gradio request did not complete. Check the Space queue and ZeroGPU quota."});
   let values;
   try { values=JSON.parse(match[1].trim()); } catch { return result(false,502,{detail:"TranslateGemma Gradio returned an invalid response."}); }
