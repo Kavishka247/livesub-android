@@ -86,8 +86,13 @@ export default {
 
     try {
       const source = String(input.source_language || "auto").trim().toLowerCase().split("-")[0];
-      const asrOptions: Record<string, unknown> = { audio: audio.wav, task: "transcribe", vad_filter: true, beam_size: 5 };
-      if (source && source !== "auto" && source !== "und") asrOptions.language = source;
+      const asrOptions: Ai_Cf_Openai_Whisper_Large_V3_Turbo_Input = {
+        audio: audio.wav,
+        task: "transcribe",
+        vad_filter: true,
+        beam_size: 5,
+        ...(source && source !== "auto" && source !== "und" ? { language: source } : {}),
+      };
       const asr = await env.AI.run(ASR_MODEL, asrOptions) as any;
       const transcript = String(asr?.text || "").trim();
       if (!transcript) return json({ translated_text: "", transcript: "", speech_detected: false, source_language: asr?.language || "und", quota: quotaResult });
