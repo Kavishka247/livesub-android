@@ -39,6 +39,9 @@ import java.net.URL
 import java.net.URLEncoder
 import org.json.JSONObject
 import java.lang.reflect.Proxy
+import java.util.concurrent.ArrayBlockingQueue
+import java.util.concurrent.ThreadPoolExecutor
+import java.util.concurrent.TimeUnit
 
 // Live capture pipeline: partial speech updates are debounced before translation.
 class SubtitleOverlayService : Service() {
@@ -81,6 +84,8 @@ class SubtitleOverlayService : Service() {
     private var playbackThread: Thread? = null
     private var playbackReadPipe: ParcelFileDescriptor? = null
     private var playbackOutput: OutputStream? = null
+    private var offlineWhisper: OnDeviceWhisperTranscriber? = null
+    private val whisperExecutor = ThreadPoolExecutor(1, 1, 0L, TimeUnit.MILLISECONDS, ArrayBlockingQueue<Runnable>(2), ThreadPoolExecutor.DiscardOldestPolicy())
 
     override fun onCreate() {
         super.onCreate()
@@ -332,12 +337,13 @@ class SubtitleOverlayService : Service() {
             val preferences = getSharedPreferences("livesub_settings", MODE_PRIVATE)
             val endpoint = preferences.getString("translation_endpoint", "").orEmpty().trim().let { saved -> if (saved.isBlank() || saved.contains("livesub-translation.vercel.app") || saved.contains("livesub-translation.kavishkaakalanka274.workers.dev")) BuildConfig.LIVESUB_API_URL else saved }
             val apiKey = preferences.getString("translation_api_key", "").orEmpty()
-            if (endpoint.isBlank() || apiKey.isBlank())
-                throw IllegalStateException("Connect the LiveSub server and save its API key first.")
+            val localWhisper = offlineWhisper ?: OnDeviceWhisperTranscriber(this).also { offlineWhisper = it }
+            val offlineReady = localWhisper.isModelReady()
+            if (!offlineReady && (endpoint.isBlank() || apiKey.isBlank()))
+                throw IllegalStateException("Download the offline Whisper model or configure the LiveSub AI server first.")
 
-            // Wake the audio API while capture begins, so the first real chunk
-            // is less likely to pay a serverless cold-start penalty.
-            AudioChunkTranslationClient.warmup(endpoint, apiKey)
+            // Only contact the configured server when the offline ASR model is not installed.
+            if (!offlineReady) AudioChunkTranslationClient.warmup(endpoint, apiKey)
 
             playbackThread = Thread({
                 val readBuffer = ByteArray(4096)
@@ -395,6 +401,29 @@ class SubtitleOverlayService : Service() {
 
     private fun submitAudioChunk(audioChunk: ByteArray, endpoint: String, apiKey: String, sessionId: Long) {
         Log.i("LiveSubTest", "Audio chunk submitted bytes=${audioChunk.size} session=$sessionId")
+        val localWhisper = offlineWhisper
+        if (localWhisper != null && localWhisper.isModelReady()) {
+            whisperExecutor.execute {
+                if (sessionId != playbackSessionId) return@execute
+                val samples = ShortArray(audioChunk.size / 2) { index ->
+                    val low = audioChunk[index * 2].toInt() and 0xff
+                    val high = audioChunk[index * 2 + 1].toInt()
+                    ((high shl 8) or low).toShort()
+                }
+                val language = if (sourceLocale == "auto") "auto" else sourceLocale.substringBefore("-")
+                localWhisper.transcribe(samples, language).onSuccess { transcript ->
+                    if (sessionId != playbackSessionId || transcript.text.isBlank()) return@onSuccess
+                    val detected = transcript.language.takeIf { it.isNotBlank() && it != "und" } ?: language
+                    if (autoDetectSource && detected != "auto" && detected != "und") sourceLocale = detected
+                    val requestId = ++translationRequestId
+                    mainHandler.post { if (sessionId == playbackSessionId) showText("Offline speech recognized. Translating…") }
+                    translateOfflineTranscript(transcript.text, detected, requestId, sessionId)
+                }.onFailure { error ->
+                    Log.w("LiveSubWhisper", "Offline transcription failed: ${error.message}")
+                }
+            }
+            return
+        }
         AudioChunkTranslationClient.translateAudio(
             endpoint, apiKey, audioChunk, targetLocale,
             { sourceLocale },
@@ -427,6 +456,40 @@ class SubtitleOverlayService : Service() {
                 // Keep the last valid subtitle visible; the next audio window
                 // will retry automatically through the normal capture pipeline.
             }
+        }
+    }
+
+    private fun translateOfflineTranscript(transcript: String, sourceTag: String, requestId: Long, sessionId: Long) {
+        val from = TranslateLanguage.fromLanguageTag(sourceTag.substringBefore("-"))
+        val to = TranslateLanguage.fromLanguageTag(targetLocale.substringBefore("-"))
+        if (from == null || to == null) {
+            mainHandler.post { if (sessionId == playbackSessionId) showText("Offline speech recognition worked, but this language pair is not supported by the installed offline translator.") }
+            return
+        }
+        if (from == to) {
+            contextMemory.remember(transcript, transcript)
+            mainHandler.post { if (sessionId == playbackSessionId) showText(transcript) }
+            return
+        }
+        try {
+            val pair = "${sourceTag.substringBefore("-")}->${targetLocale.substringBefore("-")}"
+            if (translator == null || translatorLanguagePair != pair) {
+                translator?.close()
+                translator = Translation.getClient(TranslatorOptions.Builder().setSourceLanguage(from).setTargetLanguage(to).build())
+                translatorLanguagePair = pair
+            }
+            val activeTranslator = translator ?: return
+            activeTranslator.downloadModelIfNeeded().addOnSuccessListener {
+                if (requestId != translationRequestId || sessionId != playbackSessionId) return@addOnSuccessListener
+                activeTranslator.translate(transcript).addOnSuccessListener { translated ->
+                    if (requestId == translationRequestId && sessionId == playbackSessionId && translated.isNotBlank()) {
+                        contextMemory.remember(transcript, translated)
+                        showText(SubtitleContextMemory.formatForOverlay(translated))
+                    }
+                }.addOnFailureListener { Log.w("LiveSubWhisper", "Local translation failed: ${it.message}") }
+            }.addOnFailureListener { Log.w("LiveSubWhisper", "Local translation model download failed: ${it.message}") }
+        } catch (error: Exception) {
+            Log.w("LiveSubWhisper", "Local translation setup failed: ${error.message}")
         }
     }
 
@@ -751,6 +814,9 @@ class SubtitleOverlayService : Service() {
         translationRequestId++
         translator?.close()
         translator = null
+        try { offlineWhisper?.release() } catch (_: Exception) {}
+        offlineWhisper = null
+        whisperExecutor.shutdownNow()
         languageIdentifier?.close()
         languageIdentifier = null
         translatorLanguagePair = null
