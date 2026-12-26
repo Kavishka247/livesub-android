@@ -21,7 +21,7 @@ function languageCode(value) {
 function result(ok,status,data) { return {ok,status,data}; }
 
 async function translateViaOpenAI(input) {
-  const base=String(process.env.TRANSLATEGEMMA_BASE_URL||"").trim().replace(/\\/$/,"");
+  const base=String(process.env.TRANSLATEGEMMA_BASE_URL||"").trim().replace(/\/$/,"");
   if(!base) return result(false,503,{detail:"TRANSLATEGEMMA_BASE_URL is not configured."});
   const target=String(input.target_language||"").trim();
   const text=String(input.text||"").trim();
@@ -43,7 +43,7 @@ async function translateViaOpenAI(input) {
 }
 
 async function translateViaGradio(input) {
-  const base=String(process.env.TRANSLATEGEMMA_GRADIO_URL||"").trim().replace(/\\/$/,"");
+  const base=String(process.env.TRANSLATEGEMMA_GRADIO_URL||"").trim().replace(/\/$/,"");
   if(!base) return result(false,503,{detail:"TRANSLATEGEMMA_GRADIO_URL is not configured."});
   const text=String(input.text||"").trim(), target=String(input.target_language||"").trim();
   if(!text||!target) return result(false,422,{detail:"Translation text and target_language are required."});
