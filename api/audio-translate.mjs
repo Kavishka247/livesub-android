@@ -79,7 +79,7 @@ export default async function handler(req,res){
     if(!rawTranscript) return res.status(200).json({translated_text:"",transcript:"",source_language:source,speech_detected:false,translation_mode:(String(process.env.TRANSLATION_PROVIDER||"vaaya").toLowerCase()==="translategemma"?"whisper_plus_translategemma":"vaaya_whisper_plus_gemma")});
     const recentContext=Array.isArray(input.recent_context)?input.recent_context.slice(-6):[];
     const transcript=removeLeadingOverlap(rawTranscript,recentContext);
-    if(!transcript) return res.status(200).json({translated_text:"",transcript:"",raw_transcript:rawTranscript,source_language:source,speech_detected:false,duplicate_overlap:true,translation_mode:"vaaya_whisper_plus_gemma"});
+    if(!transcript) return res.status(200).json({translated_text:"",transcript:"",raw_transcript:rawTranscript,source_language:source,speech_detected:false,duplicate_overlap:true,translation_mode:(String(process.env.TRANSLATION_PROVIDER||"vaaya").toLowerCase()==="translategemma"?"whisper_plus_translategemma":"vaaya_whisper_plus_gemma")});
     const translationInput={
       text:transcript,
       target_language:input.target_language,
@@ -92,8 +92,8 @@ export default async function handler(req,res){
       ? await translateWithTranslateGemma(translationInput)
       : await vaayaChat(translationInput);
     if(!translated.ok) return res.status(translated.status).json({...translated.data,stage:"translation",transcript,source_language:source});
-    return res.status(200).json({...translated.data,transcript,raw_transcript:rawTranscript,source_language:source,speech_detected:true,translation_mode:"vaaya_whisper_plus_gemma",asr_segments:asr.segments||[]});
+    return res.status(200).json({...translated.data,transcript,raw_transcript:rawTranscript,source_language:source,speech_detected:true,translation_mode:(String(process.env.TRANSLATION_PROVIDER||"vaaya").toLowerCase()==="translategemma"?"whisper_plus_translategemma":"vaaya_whisper_plus_gemma"),asr_segments:asr.segments||[]});
   }catch(error){
-    return res.status(504).json({detail:error?.name==="TimeoutError"?"Vaaya audio request timed out":"Could not reach Vaaya audio/translation service"});
+    return res.status(504).json({detail:error?.name==="TimeoutError"?"Audio/translation request timed out":"Could not reach the configured audio or translation service"});
   }
 }
