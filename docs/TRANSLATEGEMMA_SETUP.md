@@ -1,30 +1,45 @@
 # TranslateGemma integration test
 
-This branch adds an optional TranslateGemma translation adapter to the existing audio pipeline.
-It does not change the production `main` branch.
+This branch adds an optional TranslateGemma translation adapter and a Hugging Face ZeroGPU
+Gradio test app. It does not change the production `main` branch.
 
-## Required server configuration
+## A. Create the temporary model test Space
 
-The audio endpoint still uses the existing Vaaya Whisper transcription service, so keep
-`VAAYA_API_KEY` configured for ASR. To route translation through TranslateGemma, configure:
+1. Sign in to Hugging Face and accept Google's Gemma usage conditions on
+   https://huggingface.co/google/translategemma-4b-it
+2. Create a **new** Gradio Space (do not replace the existing LiveSub Space).
+3. Select **ZeroGPU** hardware.
+4. Upload the three files from `deploy/hf-zerogpu/` in this branch:
+   - `app.py`
+   - `README.md`
+   - `requirements.txt`
+5. Wait for the Space to build, then test English-to-Sinhala and other language pairs in its UI.
 
-- `TRANSLATION_PROVIDER=translategemma`
-- `TRANSLATEGEMMA_BASE_URL=https://YOUR-MODEL-SERVER` (base URL only; the adapter appends `/v1/chat/completions`)
-- `TRANSLATEGEMMA_MODEL=google/translategemma-4b-it` (optional; this is the default)
-- `TRANSLATEGEMMA_API_KEY=...` (optional, only if the model server requires bearer authentication)
+The app uses the official TranslateGemma chat template: exactly one text content item with
+`source_lang_code`, `target_lang_code`, and `text`.
 
-The model server must expose an OpenAI-compatible chat-completions endpoint and must actually
-load `google/translategemma-4b-it`. Vercel serverless functions do not host the 4B model weights;
-this repository change is only the adapter/proxy side.
+## B. Connect the test Space to the LiveSub preview backend
 
-## Important limitations before enabling
+After the Space is running, add these environment variables to the **preview/test** Vercel
+environment for this branch (do not change production):
 
-- Google requires users to accept the Gemma usage terms on Hugging Face before downloading
-  the gated model files.
-- The model card describes 55 supported languages. This integration's language-code map does
-  not prove that every listed language is supported; Sinhala, Tamil and Malayalam must be
-  tested against the running model before enabling those language pairs for users.
-- Keep `TRANSLATION_PROVIDER` unset or set to `vaaya` until a real inference test passes.
-- Whisper remains the existing Vaaya ASR service; this branch changes only the translation
-  provider selection.
-- No model weights, hosting, API key, or running inference endpoint are included in this commit.
+- `TRANSLATION_PROVIDER=translategemma_gradio`
+- `TRANSLATEGEMMA_GRADIO_URL=https://YOUR-SPACE-SUBDOMAIN.hf.space`
+- `TRANSLATEGEMMA_HF_TOKEN=...` (optional for a public Space; if used, create a read-only token
+  and add it directly in Vercel, never commit or share it in chat)
+- Keep the existing `VAAYA_API_KEY` because Whisper audio transcription still uses the current
+  Vaaya service.
+- Keep the existing `LIVESUB_API_KEY` for app-to-backend authentication.
+
+The adapter submits to `/gradio_api/call/translate` and reads the completed result. The existing
+Android audio request shape is unchanged.
+
+## C. Limits and verification
+
+- Hugging Face ZeroGPU is quota-limited. Free accounts have a small daily GPU allowance, and
+  requests may queue or fail after quota is exhausted. This is for model evaluation only, not
+  unlimited or 24/7 public service.
+- Sinhala, Tamil and Malayalam support must be tested. The model card says 55 languages, but
+  this alone does not confirm every requested language pair.
+- Keep `main` and production environment variables unchanged until real audio tests pass.
+- The adapter code does not include model weights or create a Hugging Face account/Space for you.
