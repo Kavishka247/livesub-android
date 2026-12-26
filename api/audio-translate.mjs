@@ -79,7 +79,7 @@ export default async function handler(req,res){
     if(!rawTranscript) return res.status(200).json({translated_text:"",transcript:"",source_language:source,speech_detected:false,translation_mode:((String(process.env.TRANSLATION_PROVIDER||"vaaya").toLowerCase().startsWith("translategemma"))?"whisper_plus_translategemma":"vaaya_whisper_plus_gemma")});
     const recentContext=Array.isArray(input.recent_context)?input.recent_context.slice(-6):[];
     const transcript=removeLeadingOverlap(rawTranscript,recentContext);
-    if(!transcript) return res.status(200).json({translated_text:"",transcript:"",raw_transcript:rawTranscript,source_language:source,speech_detected:false,duplicate_overlap:true,translation_mode:(String(process.env.TRANSLATION_PROVIDER||"vaaya").toLowerCase()==="translategemma"?"whisper_plus_translategemma":"vaaya_whisper_plus_gemma")});
+    if(!transcript) return res.status(200).json({translated_text:"",transcript:"",raw_transcript:rawTranscript,source_language:source,speech_detected:false,duplicate_overlap:true,translation_mode:(String(process.env.TRANSLATION_PROVIDER||"vaaya").toLowerCase().startsWith("translategemma")?"whisper_plus_translategemma":"vaaya_whisper_plus_gemma")});
     const translationInput={
       text:transcript,
       target_language:input.target_language,
