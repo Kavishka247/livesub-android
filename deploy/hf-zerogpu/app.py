@@ -13,7 +13,7 @@ translator = pipeline(
     dtype=torch.bfloat16,
 )
 
-@spaces.GPU(duration=90)
+@spaces.GPU
 def translate(text, source_code, target_code):
     text = str(text or "").strip()
     if not text:
