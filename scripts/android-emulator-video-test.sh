@@ -15,7 +15,8 @@ adb wait-for-device
 adb install -r "$APK"
 adb install -r "$PLAYER_APK"
 adb shell pm grant "$PKG" android.permission.RECORD_AUDIO
-adb shell pm grant "$PKG" android.permission.POST_NOTIFICATIONS || true
+# Notification permission is not defined on every Android system image.
+adb shell pm grant "$PKG" android.permission.POST_NOTIFICATIONS >/dev/null 2>&1 || true
 adb shell appops set "$PKG" SYSTEM_ALERT_WINDOW allow
 adb shell am force-stop "$PKG"
 adb shell monkey -p "$PKG" -c android.intent.category.LAUNCHER 1 >/dev/null
@@ -26,10 +27,15 @@ dump_ui() {
   adb pull /sdcard/livesub-ui.xml "$OUT/ui.xml" >/dev/null 2>&1 || true
 }
 tap_text() {
-  dump_ui
-  python3 - "$OUT/ui.xml" "$1" <<'PY' > "$OUT/point"
+  local needle="$1"
+  for attempt in $(seq 1 20); do
+    dump_ui
+    if python3 - "$OUT/ui.xml" "$needle" <<'PY' > "$OUT/point"
 import sys, xml.etree.ElementTree as ET, re
-root=ET.parse(sys.argv[1]).getroot()
+try:
+    root=ET.parse(sys.argv[1]).getroot()
+except Exception:
+    raise SystemExit(1)
 needle=sys.argv[2].lower()
 for node in root.iter("node"):
     label=(node.attrib.get("text","")+" "+node.attrib.get("content-desc","")).lower()
@@ -41,9 +47,17 @@ for node in root.iter("node"):
             raise SystemExit(0)
 raise SystemExit(1)
 PY
-  read -r x y < "$OUT/point"
-  adb shell input tap "$x" "$y"
-  sleep 1
+    then
+      read -r x y < "$OUT/point"
+      adb shell input tap "$x" "$y"
+      sleep 1
+      return 0
+    fi
+    sleep 2
+  done
+  echo "FAIL: UI control not found after retries: $needle" | tee -a "$OUT/result.txt"
+  cat "$OUT/ui.xml" >> "$OUT/result.txt" 2>/dev/null || true
+  return 1
 }
 type_text() { adb shell input text "$(printf '%s' "$1" | sed 's/ /%s/g; s/[&<>]//g')"; }
 
