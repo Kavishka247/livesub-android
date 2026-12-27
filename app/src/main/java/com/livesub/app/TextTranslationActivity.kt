@@ -130,80 +130,106 @@ class TextTranslationActivity : Activity() {
     }
 
     private fun buildUi(selected: String) {
+        val prefs = getSharedPreferences("livesub_settings", MODE_PRIVATE)
+        val blueTheme = prefs.getString("app_theme", "black") == "blue"
+        val bg = if (blueTheme) 0xFF071B35.toInt() else 0xFF090D16.toInt()
+        val surface = if (blueTheme) 0xFF102B4C.toInt() else 0xFF171F2D.toInt()
+        val accent = 0xFF278BFF.toInt()
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(24, 28, 24, 24)
-            setBackgroundColor(0xFF101827.toInt())
+            setPadding(22, 24, 22, 28)
+            setBackgroundColor(bg)
         }
-        fun heading(value: String, size: Float) = TextView(this).apply {
+        fun heading(value: String, size: Float, color: Int = Color.WHITE) = TextView(this).apply {
             text = value
             textSize = size
-            setTextColor(0xFFFFFFFF.toInt())
-            setPadding(0, 8, 0, 8)
+            setTextColor(color)
+            setTypeface(null, android.graphics.Typeface.BOLD)
+            setPadding(0, 9, 0, 9)
         }
-        root.addView(heading("LiveSub text translation", 24f))
-        root.addView(heading("Selected text", 15f))
+        fun actionButton(label: String, action: () -> Unit, primary: Boolean = false) =
+            Button(this).apply {
+                text = label
+                textSize = 14f
+                isAllCaps = false
+                setTypeface(null, android.graphics.Typeface.BOLD)
+                setTextColor(Color.WHITE)
+                background = GradientDrawable().apply {
+                    cornerRadius = 14f
+                    setColor(if (primary) accent else surface)
+                    setStroke(1, if (primary) accent else 0xFF315477.toInt())
+                }
+                minHeight = 52
+                setOnClickListener { action() }
+            }
+        root.addView(heading("LiveSub", 30f))
+        root.addView(heading("TEXT & PHOTO TRANSLATION", 13f, 0xFF75B7FF.toInt()))
+        root.addView(actionButton(
+            "Theme: " + if (blueTheme) "Ocean Blue  •  Change" else "Midnight Black  •  Change",
+            {
+                val current = input.text.toString()
+                prefs.edit().putString("app_theme", if (blueTheme) "black" else "blue").apply()
+                buildUi(current)
+            }
+        ))
+        root.addView(heading("TEXT TRANSLATION", 17f, 0xFF75B7FF.toInt()))
+        root.addView(heading("Selected or pasted text", 14f))
         input = EditText(this).apply {
             setText(selected)
-            setTextColor(0xFFFFFFFF.toInt())
+            setTextColor(Color.WHITE)
             setHintTextColor(0xFFB8C7DC.toInt())
             setHint("Paste or type text here")
+            textSize = 16f
+            setTypeface(null, android.graphics.Typeface.BOLD)
             minLines = 3
             gravity = android.view.Gravity.TOP
-            setPadding(12, 12, 12, 12)
-            setBackgroundColor(0xFF263449.toInt())
+            setPadding(14, 14, 14, 14)
+            background = GradientDrawable().apply {
+                setColor(surface)
+                cornerRadius = 12f
+                setStroke(1, 0xFF315477.toInt())
+            }
         }
         root.addView(input, LinearLayout.LayoutParams(-1, ViewGroup.LayoutParams.WRAP_CONTENT))
-        root.addView(heading("Source language", 15f))
+        root.addView(heading("Source language", 14f))
         source = Spinner(this)
-        source.adapter = ArrayAdapter(
-            this, android.R.layout.simple_spinner_dropdown_item,
-            listOf("Auto detect") + supportedLanguages.map { it.first }
-        )
+        source.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item,
+            listOf("Auto detect") + supportedLanguages.map { it.first })
         root.addView(source)
-        root.addView(heading("Translate into", 15f))
+        root.addView(heading("Translate into", 14f))
         target = Spinner(this)
         target.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, supportedLanguages.map { it.first })
         target.setSelection(supportedLanguages.indexOfFirst { it.second == "en" }.coerceAtLeast(0))
         root.addView(target)
-        val translate = Button(this).apply {
-            text = "Translate offline"
-            setOnClickListener { translateText() }
-        }
-        root.addView(translate, LinearLayout.LayoutParams(-1, ViewGroup.LayoutParams.WRAP_CONTENT))
-        root.addView(heading("Photo text language (multilingual offline OCR)", 15f))
+        root.addView(actionButton("TRANSLATE TEXT  →", { translateText() }, true),
+            LinearLayout.LayoutParams(-1, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = 10; bottomMargin = 8 })
+        root.addView(heading("PHOTO / SCREENSHOT OCR", 17f, 0xFF75B7FF.toInt()))
+        root.addView(heading("Choose the language visible in your photo", 13f))
         ocrLanguage = Spinner(this)
-        ocrLanguage.adapter = ArrayAdapter(
-            this, android.R.layout.simple_spinner_dropdown_item,
-            ocrLanguages.map { it.first }
-        )
+        ocrLanguage.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, ocrLanguages.map { it.first })
         root.addView(ocrLanguage)
         ocrLanguage.setSelection(ocrLanguages.indexOfFirst { it.second == "eng" }.coerceAtLeast(0))
-        root.addView(Button(this).apply {
-            text = "Extract text from photo"
-            setOnClickListener {
-                val picker = Intent(Intent.ACTION_GET_CONTENT).apply { type = "image/*" }
-                startActivityForResult(Intent.createChooser(picker, "Choose a photo"), REQUEST_PHOTO)
-            }
-        }, LinearLayout.LayoutParams(-1, ViewGroup.LayoutParams.WRAP_CONTENT))
-        status = heading("Text translation models and photo OCR language packs download when first needed. Installed packs are kept on this phone for offline use.", 13f)
-        status.setTextColor(0xFFFFD18A.toInt())
+        root.addView(actionButton("SELECT PHOTO & EXTRACT TEXT  →", {
+            val picker = Intent(Intent.ACTION_GET_CONTENT).apply { type = "image/*" }
+            startActivityForResult(Intent.createChooser(picker, "Choose a photo"), REQUEST_PHOTO)
+        }), LinearLayout.LayoutParams(-1, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = 8 })
+        status = heading("Language models download when first needed. Installed models can then be reused offline on this phone.", 12f, 0xFFFFD18A.toInt())
         root.addView(status)
-        root.addView(heading("Translation", 15f))
+        root.addView(heading("TRANSLATED RESULT", 17f, 0xFF75B7FF.toInt()))
         output = heading("", 18f)
         output.setTextIsSelectable(true)
-        root.addView(output, LinearLayout.LayoutParams(-1, ViewGroup.LayoutParams.WRAP_CONTENT))
-        root.addView(Button(this).apply {
-            text = "Copy translation"
-            setOnClickListener {
-                val value = output.text.toString()
-                if (value.isNotBlank()) {
-                    val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                    clipboard.setPrimaryClip(ClipData.newPlainText("LiveSub translation", value))
-                    status.text = "Copied. Paste it into your chat."
-                }
+        root.addView(output, LinearLayout.LayoutParams(-1, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+            topMargin = 6
+            bottomMargin = 8
+        })
+        root.addView(actionButton("COPY TRANSLATION", {
+            val value = output.text.toString()
+            if (value.isNotBlank()) {
+                val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                clipboard.setPrimaryClip(ClipData.newPlainText("LiveSub translation", value))
+                status.text = "Copied. Paste it into your chat."
             }
-        }, LinearLayout.LayoutParams(-1, ViewGroup.LayoutParams.WRAP_CONTENT))
+        }))
         setContentView(ScrollView(this).apply { addView(root) })
     }
 
