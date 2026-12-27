@@ -140,6 +140,12 @@ class MainActivity : Activity() {
             text = "Translate audio from video apps"
             setOnClickListener { requestPlaybackCapture() }
         }
+        val textTranslate = Button(this).apply {
+            text = "Translate text / chat message"
+            setOnClickListener {
+                startActivity(Intent(this@MainActivity, TextTranslationActivity::class.java))
+            }
+        }
         val stop = Button(this).apply {
             text = "Stop"
             setOnClickListener {
@@ -148,7 +154,7 @@ class MainActivity : Activity() {
             }
         }
         status = text("Status: Ready", 14f, 0xFF8FE3B0.toInt())
-        listOf(allow, server, testServer, serverStatus!!, startMic, startPlayback, stop, status).forEach {
+        listOf(allow, server, testServer, serverStatus!!, textTranslate, startMic, startPlayback, stop, status).forEach {
             root.addView(it, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin=dp(8) })
         }
         root.addView(text("Video-app audio mode needs Android 13 or newer and your approval of the screen/audio capture prompt. Some apps block capture, so it may not work with every video.", 13f, 0xFFD5DEEA.toInt()))
