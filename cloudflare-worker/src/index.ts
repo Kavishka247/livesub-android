@@ -136,7 +136,13 @@ export default {
           condition_on_previous_text: true,
         };
         if (source && source !== "auto") options.language = source;
-        if (context.length) options.initial_prompt = context.join(" ").slice(-400);
+        // Whisper should receive source dialogue only. Passing previous translated
+        // subtitles as part of its prompt can bias recognition toward the target language.
+        const sourceContext = context.map((item) => {
+          const sourceLine = item.split(/\\r?\\n/).find((line) => /^\\s*Source:\\s*/i.test(line));
+          return (sourceLine || item).replace(/^\\s*Source:\\s*/i, "").trim();
+        }).filter(Boolean);
+        if (sourceContext.length) options.initial_prompt = sourceContext.join(" ").slice(-400);
         // Workers AI documents transcription text inside transcription_info.
         // Keep top-level fields as fallbacks for older response variants.
         const result = await env.AI.run(ASR_MODEL, options) as {
