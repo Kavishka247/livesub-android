@@ -46,6 +46,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.net.URL
+import java.net.HttpURLConnection
 
 /**
  * Explicit, user-initiated selected-text translation.
@@ -174,6 +175,7 @@ class TextTranslationActivity : Activity() {
             ocrLanguages.map { it.first }
         )
         root.addView(ocrLanguage)
+        ocrLanguage.setSelection(ocrLanguages.indexOfFirst { it.second == "eng" }.coerceAtLeast(0))
         root.addView(Button(this).apply {
             text = "Extract text from photo"
             setOnClickListener {
@@ -181,7 +183,7 @@ class TextTranslationActivity : Activity() {
                 startActivityForResult(Intent.createChooser(picker, "Choose a photo"), REQUEST_PHOTO)
             }
         }, LinearLayout.LayoutParams(-1, ViewGroup.LayoutParams.WRAP_CONTENT))
-        status = heading("Models download the first time. After download, supported languages can work offline.", 13f)
+        status = heading("Text translation models and photo OCR language packs download when first needed. Installed packs are kept on this phone for offline use.", 13f)
         status.setTextColor(0xFFFFD18A.toInt())
         root.addView(status)
         root.addView(heading("Translation", 15f))
@@ -267,18 +269,48 @@ class TextTranslationActivity : Activity() {
                 if (languageCode !in installed) {
                     status.text = "Downloading " + languageName + " OCR pack (one-time)…"
                     val modelFile = withContext(Dispatchers.IO) {
-                        val destination = File(cacheDir, languageCode + ".traineddata")
-                        if (!destination.exists() || destination.length() == 0L) {
-                            val connection = URL("https://raw.githubusercontent.com/tesseract-ocr/tessdata_fast/main/" + languageCode + ".traineddata").openConnection()
-                            connection.connectTimeout = 20000
-                            connection.readTimeout = 30000
-                            connection.getInputStream().use { source ->
-                                destination.outputStream().use { target -> source.copyTo(target) }
+                        // Keep OCR packs in persistent app storage; cacheDir can be cleared by Android.
+                        val modelDirectory = File(filesDir, "livesub_ocr_models").apply { mkdirs() }
+                        val destination = File(modelDirectory, languageCode + ".traineddata")
+                        if (!destination.exists() || destination.length() < 10_000L) {
+                            val temporary = File(modelDirectory, languageCode + ".traineddata.part")
+                            temporary.delete()
+                            val connection = URL(
+                                "https://raw.githubusercontent.com/tesseract-ocr/tessdata_fast/main/" +
+                                    languageCode + ".traineddata"
+                            ).openConnection() as HttpURLConnection
+                            try {
+                                connection.connectTimeout = 20000
+                                connection.readTimeout = 60000
+                                connection.requestMethod = "GET"
+                                connection.connect()
+                                if (connection.responseCode != HttpURLConnection.HTTP_OK) {
+                                    throw IllegalStateException(
+                                        "This OCR language pack is unavailable (HTTP " +
+                                            connection.responseCode + "). Choose another language."
+                                    )
+                                }
+                                connection.inputStream.use { source ->
+                                    temporary.outputStream().use { target -> source.copyTo(target) }
+                                }
+                                if (temporary.length() < 10_000L) {
+                                    temporary.delete()
+                                    throw IllegalStateException("Downloaded OCR pack is incomplete.")
+                                }
+                                if (destination.exists()) destination.delete()
+                                if (!temporary.renameTo(destination)) {
+                                    temporary.copyTo(destination, overwrite = true)
+                                    temporary.delete()
+                                }
+                            } finally {
+                                connection.disconnect()
                             }
+                        }
+                        if (!destination.exists() || destination.length() < 10_000L) {
+                            throw IllegalStateException("OCR language pack is missing or incomplete. Try again.")
                         }
                         destination
                     }
-                    if (!modelFile.exists() || modelFile.length() == 0L) throw IllegalStateException("Language pack download was empty.")
                     ocr.addLanguage(this@TextTranslationActivity, languageCode, modelFile)
                 }
                 status.text = "Reading selected area in " + languageName + "…"
