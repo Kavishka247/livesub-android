@@ -43,18 +43,33 @@ import com.google.mlkit.nl.translate.TranslateLanguage
  * Translation models are downloaded once, then supported pairs can work offline.
  */
 class TextTranslationActivity : Activity() {
+    // Keep this list aligned with Google's currently supported on-device TranslateLanguage API.
     private val languages = listOf(
-        "English" to "en", "Tamil" to "ta",
-        "Hindi" to "hi", "French" to "fr", "Spanish" to "es",
-        "German" to "de", "Japanese" to "ja", "Korean" to "ko",
-        "Arabic" to "ar", "Chinese" to "zh", "Portuguese" to "pt",
-        "Russian" to "ru", "Italian" to "it", "Dutch" to "nl",
-        "Turkish" to "tr", "Thai" to "th", "Vietnamese" to "vi",
-        "Indonesian" to "id", "Malay" to "ms"
+        "Afrikaans" to "af", "Albanian" to "sq", "Arabic" to "ar",
+        "Belarusian" to "be", "Bengali" to "bn", "Bulgarian" to "bg",
+        "Catalan" to "ca", "Chinese" to "zh", "Croatian" to "hr",
+        "Czech" to "cs", "Danish" to "da", "Dutch" to "nl",
+        "English" to "en", "Esperanto" to "eo", "Estonian" to "et",
+        "Finnish" to "fi", "French" to "fr", "Galician" to "gl",
+        "Georgian" to "ka", "German" to "de", "Greek" to "el",
+        "Gujarati" to "gu", "Haitian Creole" to "ht", "Hebrew" to "he",
+        "Hindi" to "hi", "Hungarian" to "hu", "Icelandic" to "is",
+        "Indonesian" to "id", "Irish" to "ga", "Italian" to "it",
+        "Japanese" to "ja", "Kannada" to "kn", "Korean" to "ko",
+        "Latvian" to "lv", "Lithuanian" to "lt", "Macedonian" to "mk",
+        "Malay" to "ms", "Maltese" to "mt", "Marathi" to "mr",
+        "Norwegian" to "no", "Persian" to "fa", "Polish" to "pl",
+        "Portuguese" to "pt", "Romanian" to "ro", "Russian" to "ru",
+        "Slovak" to "sk", "Slovenian" to "sl", "Spanish" to "es",
+        "Swahili" to "sw", "Swedish" to "sv", "Tagalog" to "tl",
+        "Tamil" to "ta", "Telugu" to "te", "Thai" to "th",
+        "Turkish" to "tr", "Ukrainian" to "uk", "Urdu" to "ur",
+        "Vietnamese" to "vi", "Welsh" to "cy"
     )
     private lateinit var input: EditText
     private lateinit var output: TextView
     private lateinit var target: Spinner
+    private lateinit var source: Spinner
     private lateinit var ocrScript: Spinner
     private lateinit var status: TextView
     private var translator: Translator? = null
@@ -96,17 +111,24 @@ class TextTranslationActivity : Activity() {
             setBackgroundColor(0xFF263449.toInt())
         }
         root.addView(input, LinearLayout.LayoutParams(-1, ViewGroup.LayoutParams.WRAP_CONTENT))
+        root.addView(heading("Source language", 15f))
+        source = Spinner(this)
+        source.adapter = ArrayAdapter(
+            this, android.R.layout.simple_spinner_dropdown_item,
+            listOf("Auto detect") + languages.map { it.first }
+        )
+        root.addView(source)
         root.addView(heading("Translate into", 15f))
         target = Spinner(this)
         target.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, languages.map { it.first })
-        target.setSelection(0)
+        target.setSelection(languages.indexOfFirst { it.second == "en" }.coerceAtLeast(0))
         root.addView(target)
         val translate = Button(this).apply {
             text = "Translate offline"
             setOnClickListener { translateText() }
         }
         root.addView(translate, LinearLayout.LayoutParams(-1, ViewGroup.LayoutParams.WRAP_CONTENT))
-        root.addView(heading("Photo text script", 15f))
+        root.addView(heading("Photo OCR script (5 script families supported by this offline OCR engine)", 15f))
         ocrScript = Spinner(this)
         ocrScript.adapter = ArrayAdapter(
             this, android.R.layout.simple_spinner_dropdown_item,
@@ -469,12 +491,20 @@ class TextTranslationActivity : Activity() {
         }
         val targetTag = languages[target.selectedItemPosition].second
         val targetCode = TranslateLanguage.fromLanguageTag(targetTag)
+        val selectedSourceCode = if (source.selectedItemPosition == 0) null
+            else TranslateLanguage.fromLanguageTag(languages[source.selectedItemPosition - 1].second)
         if (targetCode == null) {
             status.text = "This target language is not supported by the installed translation library."
             return
         }
         status.text = "Detecting source language…"
-        LanguageIdentification.getClient().identifyLanguage(value)
+        val identifier = LanguageIdentification.getClient()
+        val detectedTask = if (selectedSourceCode != null) {
+            com.google.android.gms.tasks.Tasks.forResult(selectedSourceCode)
+        } else {
+            identifier.identifyLanguage(value)
+        }
+        detectedTask
             .addOnSuccessListener { detected ->
                 // Never silently assume English when language identification is uncertain:
                 // that can produce confidently wrong translations for short messages.
@@ -482,7 +512,8 @@ class TextTranslationActivity : Activity() {
                     status.text = "Could not identify the source language. Add more text and try again."
                     return@addOnSuccessListener
                 }
-                val sourceCode = TranslateLanguage.fromLanguageTag(detected)
+                val sourceCode = if (selectedSourceCode != null) selectedSourceCode
+                    else TranslateLanguage.fromLanguageTag(detected)
                 if (sourceCode == null || sourceCode == targetCode) {
                     if (sourceCode == targetCode) {
                         output.text = value
@@ -520,6 +551,7 @@ class TextTranslationActivity : Activity() {
             .addOnFailureListener { error ->
                 status.text = "Language detection failed: ${error.localizedMessage ?: "try again"}"
             }
+        identifier.close()
     }
 
     companion object {
