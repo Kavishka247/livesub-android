@@ -16,7 +16,7 @@ permissions:
 jobs:
   real-video-overlay:
     runs-on: ubuntu-latest
-    timeout-minutes: 35
+    timeout-minutes: 40
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -36,8 +36,9 @@ jobs:
         uses: reactivecircus/android-emulator-runner@v2
         env:
           LIVESUB_API_KEY: ${{ secrets.LIVESUB_API_KEY }}
-          LIVESUB_SERVER_URL: https://livesub-translation.vercel.app/api
+          LIVESUB_SERVER_URL: https://livesub-translation.kavishkaakalanka274.workers.dev
           VIDEO_TEST_URL: https://diffio.ai/media/press/remove-background-noise-from-outdoor-interview-video_editorial_30s.mp4?v=ea8d8aab33
+        timeout-minutes: 30
         with:
           api-level: 34
           force-avd-creation: true
@@ -47,9 +48,10 @@ jobs:
           arch: x86_64
           profile: pixel_2
           disable-animations: true
+          disable-linux-hw-accel: true
           script: |
             chmod +x scripts/android-emulator-video-test.sh
-            scripts/android-emulator-video-test.sh app/build/outputs/apk/debug/app-debug.apk testplayer/build/outputs/apk/debug/testplayer-debug.apk
+            timeout 22m scripts/android-emulator-video-test.sh app/build/outputs/apk/debug/app-debug.apk testplayer/build/outputs/apk/debug/testplayer-debug.apk
       - name: Upload emulator evidence
         if: always()
         uses: actions/upload-artifact@v4
