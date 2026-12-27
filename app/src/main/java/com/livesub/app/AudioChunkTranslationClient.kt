@@ -19,7 +19,7 @@ data class AudioSubtitleResult(
     val sourceLanguage: String
 )
 
-/** Cloudflare Workers AI two-stage pipeline: Whisper transcription, then M2M100 translation. */
+/** Two-stage live subtitle pipeline: Whisper speech recognition followed by contextual film-dialogue translation. */
 object AudioChunkTranslationClient {
     /** Remove only a confirmed repeated leading phrase caused by overlapping capture windows. */
     private fun removeLeadingOverlap(transcript: String, recentContext: List<String>): String {
