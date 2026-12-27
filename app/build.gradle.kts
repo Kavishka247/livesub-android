@@ -12,13 +12,14 @@ android {
     }
 
     defaultConfig {
-        val apiUrl = providers.gradleProperty("LIVESUB_API_URL").orElse("https://livesub-translation.vercel.app/api").get()
+        val apiUrl = providers.gradleProperty("LIVESUB_API_URL")
+            .orElse("https://livesub-translation.kavishkaakalanka274.workers.dev").get()
         buildConfigField("String", "LIVESUB_API_URL", "\"$apiUrl\"")
         applicationId = "com.livesub.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 11
-        versionName = "2.1"
+        versionCode = 12
+        versionName = "2.2"
     }
 
     compileOptions {
