@@ -1,11 +1,18 @@
 package com.livesub.app
 
 import android.app.Activity
+import android.graphics.Color
+import android.graphics.PixelFormat
+import android.graphics.drawable.GradientDrawable
+import android.view.Gravity
+import android.view.MotionEvent
+import android.view.WindowManager
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.os.Bundle
+import android.os.Build
 import android.view.ViewGroup
 import android.widget.*
 import android.net.Uri
@@ -38,6 +45,9 @@ class TextTranslationActivity : Activity() {
     private lateinit var target: Spinner
     private lateinit var status: TextView
     private var translator: Translator? = null
+    private var floatingManager: WindowManager? = null
+    private var floatingView: LinearLayout? = null
+    private var floatingParams: WindowManager.LayoutParams? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -134,6 +144,139 @@ class TextTranslationActivity : Activity() {
         }
     }
 
+    private fun showFloatingTranslation(value: String) {
+        if (!android.provider.Settings.canDrawOverlays(this)) {
+            status.text = "Translation ready. Allow floating-window permission to show it above other apps."
+            return
+        }
+        removeFloatingTranslation()
+        floatingManager = getSystemService(WINDOW_SERVICE) as WindowManager
+        val panel = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(12, 8, 12, 12)
+            background = GradientDrawable().apply {
+                setColor(0xF018202D.toInt())
+                cornerRadius = 14f
+                setStroke(3, Color.RED)
+            }
+        }
+        val header = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        val title = TextView(this).apply {
+            text = "LiveSub translation"
+            setTextColor(Color.WHITE)
+            textSize = 13f
+            setPadding(4, 4, 4, 4)
+        }
+        val close = TextView(this).apply {
+            text = "×"
+            textSize = 25f
+            setTextColor(Color.RED)
+            gravity = Gravity.CENTER
+            setPadding(12, 0, 8, 0)
+            setOnClickListener {
+                removeFloatingTranslation()
+                stopService(Intent(this@TextTranslationActivity, SubtitleOverlayService::class.java))
+                finish()
+            }
+        }
+        header.addView(title, LinearLayout.LayoutParams(0, -2, 1f))
+        header.addView(close)
+        val translatedText = TextView(this).apply {
+            text = value
+            textSize = 18f
+            setTextColor(Color.WHITE)
+            setPadding(6, 8, 6, 8)
+            setTextIsSelectable(true)
+        }
+        panel.addView(header)
+        panel.addView(translatedText)
+        val type = if (Build.VERSION.SDK_INT >= 26) WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY else WindowManager.LayoutParams.TYPE_PHONE
+        val params = WindowManager.LayoutParams(
+            (resources.displayMetrics.widthPixels * 0.78f).toInt().coerceAtLeast(240),
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            type,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
+            PixelFormat.TRANSLUCENT
+        ).apply {
+            gravity = Gravity.TOP or Gravity.START
+            x = 24
+            y = (resources.displayMetrics.heightPixels * 0.35f).toInt()
+        }
+        floatingParams = params
+        var downX = 0f
+        var downY = 0f
+        var startX = 0
+        var startY = 0
+        var initialDistance = 0f
+        var initialWidth = params.width
+        var initialHeight = 0
+        panel.setOnTouchListener { view, event ->
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    downX = event.rawX
+                    downY = event.rawY
+                    startX = params.x
+                    startY = params.y
+                    true
+                }
+                MotionEvent.ACTION_POINTER_DOWN -> {
+                    if (event.pointerCount >= 2) {
+                        val dx = event.getX(0) - event.getX(1)
+                        val dy = event.getY(0) - event.getY(1)
+                        initialDistance = kotlin.math.sqrt(dx * dx + dy * dy)
+                        initialWidth = params.width
+                        initialHeight = view.height
+                    }
+                    true
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    if (event.pointerCount >= 2 && initialDistance > 0f) {
+                        val dx = event.getX(0) - event.getX(1)
+                        val dy = event.getY(0) - event.getY(1)
+                        val distance = kotlin.math.sqrt(dx * dx + dy * dy)
+                        val scale = (distance / initialDistance).coerceIn(0.65f, 1.8f)
+                        params.width = (initialWidth * scale).toInt().coerceIn(220, resources.displayMetrics.widthPixels)
+                        params.height = WindowManager.LayoutParams.WRAP_CONTENT
+                        try { floatingManager?.updateViewLayout(view, params) } catch (_: Exception) {}
+                    } else {
+                        params.x = (startX + event.rawX - downX).toInt().coerceAtLeast(0)
+                        params.y = (startY + event.rawY - downY).toInt().coerceAtLeast(0)
+                        try { floatingManager?.updateViewLayout(view, params) } catch (_: Exception) {}
+                    }
+                    true
+                }
+                MotionEvent.ACTION_POINTER_UP -> {
+                    initialDistance = 0f
+                    true
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    initialDistance = 0f
+                    true
+                }
+                else -> true
+            }
+        }
+        floatingView = panel
+        try {
+            floatingManager?.addView(panel, params)
+        } catch (_: Exception) {
+            floatingView = null
+            status.text = "Could not display floating translation."
+        }
+    }
+
+    private fun removeFloatingTranslation() {
+        floatingView?.let { view ->
+            try { floatingManager?.removeView(view) } catch (_: Exception) {}
+        }
+        floatingView = null
+        floatingParams = null
+        floatingManager = null
+    }
+
     private fun translateText() {
         val value = input.text.toString().trim()
         if (value.isEmpty()) {
@@ -175,6 +318,7 @@ class TextTranslationActivity : Activity() {
                             ?.addOnSuccessListener { translated ->
                                 output.text = translated
                                 status.text = "Translation complete on this phone."
+                                showFloatingTranslation(translated)
                             }
                             ?.addOnFailureListener { error ->
                                 status.text = "Translation failed: ${error.localizedMessage ?: "try again"}"
@@ -194,6 +338,7 @@ class TextTranslationActivity : Activity() {
     }
 
     override fun onDestroy() {
+        removeFloatingTranslation()
         translator?.close()
         translator = null
         super.onDestroy()
