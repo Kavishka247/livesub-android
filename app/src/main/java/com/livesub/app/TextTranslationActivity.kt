@@ -76,6 +76,9 @@ class TextTranslationActivity : Activity() {
         "Turkish" to "tr", "Ukrainian" to "uk", "Urdu" to "ur",
         "Vietnamese" to "vi", "Welsh" to "cy"
     )
+    private val supportedLanguages by lazy {
+        languages.filter { TranslateLanguage.fromLanguageTag(it.second) != null }
+    }
     private lateinit var input: EditText
     private lateinit var output: TextView
     private lateinit var target: Spinner
@@ -155,13 +158,13 @@ class TextTranslationActivity : Activity() {
         source = Spinner(this)
         source.adapter = ArrayAdapter(
             this, android.R.layout.simple_spinner_dropdown_item,
-            listOf("Auto detect") + languages.map { it.first }
+            listOf("Auto detect") + supportedLanguages.map { it.first }
         )
         root.addView(source)
         root.addView(heading("Translate into", 15f))
         target = Spinner(this)
-        target.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, languages.map { it.first })
-        target.setSelection(languages.indexOfFirst { it.second == "en" }.coerceAtLeast(0))
+        target.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, supportedLanguages.map { it.first })
+        target.setSelection(supportedLanguages.indexOfFirst { it.second == "en" }.coerceAtLeast(0))
         root.addView(target)
         val translate = Button(this).apply {
             text = "Translate offline"
@@ -586,13 +589,13 @@ class TextTranslationActivity : Activity() {
             status.text = "Enter or select some text first."
             return
         }
-        val targetCode = TranslateLanguage.fromLanguageTag(languages[target.selectedItemPosition].second)
+        val targetCode = TranslateLanguage.fromLanguageTag(supportedLanguages[target.selectedItemPosition].second)
         if (targetCode == null) {
             status.text = "This target language is not supported by the installed translation library."
             return
         }
         val chosenSource = if (source.selectedItemPosition == 0) null
-            else TranslateLanguage.fromLanguageTag(languages[source.selectedItemPosition - 1].second)
+            else TranslateLanguage.fromLanguageTag(supportedLanguages[source.selectedItemPosition - 1].second)
         if (source.selectedItemPosition > 0 && chosenSource == null) {
             status.text = "That source language is not supported."
             return
