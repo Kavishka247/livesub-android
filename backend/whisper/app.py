@@ -49,9 +49,15 @@ def transcribe(req:TranscribeRequest,x_api_key:Optional[str]=Header(default=None
     if lang in ("","auto","und"): lang=None
     try:
         context = [str(item).strip()[:180] for item in req.recent_context[-3:] if str(item).strip()]
+        # Use source-language dialogue only; translated subtitles can bias Whisper
+        # toward recognizing the target language instead of the spoken language.
+        source_context = []
+        for item in context:
+            source_line = next((line for line in item.splitlines() if line.lstrip().lower().startswith("source:")), item)
+            source_context.append(source_line.split(":", 1)[-1].strip() if source_line else "")
         options = {"language": lang, "beam_size": 5, "vad_filter": True, "condition_on_previous_text": False}
-        if context:
-            options["initial_prompt"] = "Recent dialogue context (reference only): " + " ".join(context)
+        if source_context:
+            options["initial_prompt"] = "Recent source dialogue (reference only): " + " ".join(source_context)
         segments,info=model.transcribe(buf,**options)
         transcript=" ".join(s.text.strip() for s in segments).strip()
         return {"recognized_text":transcript,"transcript":transcript,"source_language":(info.language or "und").lower(),"speech_detected":bool(transcript),"model":MODEL_ID,"asr_device":ASR_DEVICE,"asr_compute_type":ASR_COMPUTE_TYPE}
