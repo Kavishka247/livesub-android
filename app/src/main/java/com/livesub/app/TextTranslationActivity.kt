@@ -32,7 +32,7 @@ import com.google.mlkit.nl.translate.TranslateLanguage
  */
 class TextTranslationActivity : Activity() {
     private val languages = listOf(
-        "Sinhala" to "si", "English" to "en", "Tamil" to "ta",
+        "English" to "en", "Tamil" to "ta",
         "Hindi" to "hi", "French" to "fr", "Spanish" to "es",
         "German" to "de", "Japanese" to "ja", "Korean" to "ko",
         "Arabic" to "ar", "Chinese" to "zh", "Portuguese" to "pt",
@@ -48,6 +48,7 @@ class TextTranslationActivity : Activity() {
     private var floatingManager: WindowManager? = null
     private var floatingView: LinearLayout? = null
     private var floatingParams: WindowManager.LayoutParams? = null
+    private var pendingFloatingTranslation: String? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -146,7 +147,9 @@ class TextTranslationActivity : Activity() {
 
     private fun showFloatingTranslation(value: String) {
         if (!android.provider.Settings.canDrawOverlays(this)) {
-            status.text = "Translation ready. Allow floating-window permission to show it above other apps."
+            pendingFloatingTranslation = value
+            status.text = "Allow LiveSub floating-window permission, then return here."
+            startActivity(Intent(android.provider.Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
             return
         }
         removeFloatingTranslation()
@@ -178,7 +181,6 @@ class TextTranslationActivity : Activity() {
             setPadding(12, 0, 8, 0)
             setOnClickListener {
                 removeFloatingTranslation()
-                stopService(Intent(this@TextTranslationActivity, SubtitleOverlayService::class.java))
                 finish()
             }
         }
@@ -296,6 +298,16 @@ class TextTranslationActivity : Activity() {
         } catch (_: Exception) {
             floatingView = null
             status.text = "Could not display floating translation."
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        if (android.provider.Settings.canDrawOverlays(this)) {
+            pendingFloatingTranslation?.let { value ->
+                pendingFloatingTranslation = null
+                showFloatingTranslation(value)
+            }
         }
     }
 
