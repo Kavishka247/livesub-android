@@ -31,7 +31,7 @@ asr_lock = threading.Lock()
 asr_model = None
 
 LANGUAGE_NAMES = {
-    "zh": "Chinese", "zh-TR": "Traditional Chinese", "en": "English",
+    "zh": "Chinese", "zh-tr": "Traditional Chinese", "en": "English",
     "it": "Italian", "de": "German", "fr": "French", "pt": "Portuguese",
     "es": "Spanish", "ja": "Japanese", "tr": "Turkish", "ru": "Russian",
     "ar": "Arabic", "ko": "Korean", "th": "Thai", "nl": "Dutch",
@@ -56,17 +56,17 @@ LANGUAGE_NAMES = {
     "is": "Icelandic", "ckb": "Central Kurdish", "ga": "Irish", "ps": "Pashto",
     "gd": "Scottish Gaelic", "ne": "Nepali", "ht": "Haitian Creole",
     "mg": "Malagasy", "so": "Somali", "am": "Amharic", "sw": "Swahili",
-    "kk-Cyrl": "Cyrillic Kazakh", "mn-Cyrl": "Cyrillic Mongolian"
+    "kk-cyrl": "Cyrillic Kazakh", "mn-cyrl": "Cyrillic Mongolian"
 }
 
 def authorized(supplied: Optional[str]) -> bool:
     return bool(API_KEY and supplied and hmac.compare_digest(API_KEY, supplied))
 
 def target_code(value: str) -> str:
-    code = (value or "").strip().lower().replace("_", "-").split("-", 1)[0]
-    if not re.fullmatch(r"[a-z]{2,3}", code):
+    code = (value or "").strip().lower().replace("_", "-")
+    if not re.fullmatch(r"[a-z]{2,3}(-[a-z]{2,4})?", code):
         raise HTTPException(status_code=422, detail="target_language must be a short language code")
-    if code not in LANGUAGE_NAMES:
+    if code not in LANGUAGE_NAMES and code.split("-", 1)[0] not in LANGUAGE_NAMES:
         raise HTTPException(status_code=422, detail="Target language is not in the configured Hy-MT3 language list")
     return code
 
@@ -75,8 +75,9 @@ def translate_text(text: str, target: str, source: Optional[str] = None,
     clean = " ".join((text or "").split())
     if not clean:
         return ""
-    target_name = LANGUAGE_NAMES[target]
-    source_name = LANGUAGE_NAMES.get((source or "").split("-", 1)[0].lower(), "")
+    target_name = LANGUAGE_NAMES.get(target, LANGUAGE_NAMES.get(target.split("-", 1)[0], ""))
+    source_code = (source or "").lower().replace("_", "-")
+    source_name = LANGUAGE_NAMES.get(source_code, LANGUAGE_NAMES.get(source_code.split("-", 1)[0], ""))
     context = [x.strip() for x in (recent_context or [])[-4:] if x and x.strip()]
     prompt_parts = []
     if source_name and source_name != target_name:
