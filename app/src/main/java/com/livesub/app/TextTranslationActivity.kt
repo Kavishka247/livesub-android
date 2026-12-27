@@ -489,69 +489,72 @@ class TextTranslationActivity : Activity() {
             status.text = "Enter or select some text first."
             return
         }
-        val targetTag = languages[target.selectedItemPosition].second
-        val targetCode = TranslateLanguage.fromLanguageTag(targetTag)
-        val selectedSourceCode = if (source.selectedItemPosition == 0) null
-            else TranslateLanguage.fromLanguageTag(languages[source.selectedItemPosition - 1].second)
+        val targetCode = TranslateLanguage.fromLanguageTag(languages[target.selectedItemPosition].second)
         if (targetCode == null) {
             status.text = "This target language is not supported by the installed translation library."
             return
         }
+        val chosenSource = if (source.selectedItemPosition == 0) null
+            else TranslateLanguage.fromLanguageTag(languages[source.selectedItemPosition - 1].second)
+        if (source.selectedItemPosition > 0 && chosenSource == null) {
+            status.text = "That source language is not supported."
+            return
+        }
+        if (chosenSource != null) {
+            translateWithSource(value, chosenSource, targetCode)
+            return
+        }
         status.text = "Detecting source language…"
         val identifier = LanguageIdentification.getClient()
-        val detectedTask = if (selectedSourceCode != null) {
-            com.google.android.gms.tasks.Tasks.forResult(selectedSourceCode)
-        } else {
-            identifier.identifyLanguage(value)
-        }
-        detectedTask
+        identifier.identifyLanguage(value)
             .addOnSuccessListener { detected ->
-                // Never silently assume English when language identification is uncertain:
-                // that can produce confidently wrong translations for short messages.
                 if (detected == "und") {
-                    status.text = "Could not identify the source language. Add more text and try again."
-                    return@addOnSuccessListener
+                    status.text = "Could not identify the source language. Add more text or choose the source language manually."
+                } else {
+                    translateWithSource(value, TranslateLanguage.fromLanguageTag(detected), targetCode)
                 }
-                val sourceCode = if (selectedSourceCode != null) selectedSourceCode
-                    else TranslateLanguage.fromLanguageTag(detected)
-                if (sourceCode == null || sourceCode == targetCode) {
-                    if (sourceCode == targetCode) {
-                        output.text = value
-                        status.text = "Text is already in the selected language."
-                    } else {
-                        status.text = "The detected source language is not supported by on-device translation."
-                    }
-                    return@addOnSuccessListener
-                }
-                translator?.close()
-                translator = Translation.getClient(
-                    TranslatorOptions.Builder()
-                        .setSourceLanguage(sourceCode)
-                        .setTargetLanguage(targetCode)
-                        .build()
-                )
-                status.text = "Preparing language model. First download needs internet; later use can be offline."
-                translator?.downloadModelIfNeeded(DownloadConditions.Builder().build())
-                    ?.addOnSuccessListener {
-                        status.text = "Translating on this phone…"
-                        translator?.translate(value)
-                            ?.addOnSuccessListener { translated ->
-                                output.text = translated
-                                status.text = "Translation complete on this phone."
-                                showFloatingTranslation(translated)
-                            }
-                            ?.addOnFailureListener { error ->
-                                status.text = "Translation failed: ${error.localizedMessage ?: "try again"}"
-                            }
-                    }
-                    ?.addOnFailureListener { error ->
-                        status.text = "Could not download language model: ${error.localizedMessage ?: "check internet"}"
-                    }
+                identifier.close()
             }
             .addOnFailureListener { error ->
                 status.text = "Language detection failed: ${error.localizedMessage ?: "try again"}"
+                identifier.close()
             }
-        identifier.close()
+    }
+
+    private fun translateWithSource(value: String, sourceCode: String?, targetCode: String) {
+        if (sourceCode == null) {
+            status.text = "This source language is not supported by on-device translation. Choose one of the listed languages manually."
+            return
+        }
+        if (sourceCode == targetCode) {
+            output.text = value
+            status.text = "Text is already in the selected language."
+            return
+        }
+        translator?.close()
+        translator = Translation.getClient(
+            TranslatorOptions.Builder()
+                .setSourceLanguage(sourceCode)
+                .setTargetLanguage(targetCode)
+                .build()
+        )
+        status.text = "Preparing language model. First download needs internet; later use can be offline."
+        translator?.downloadModelIfNeeded(DownloadConditions.Builder().build())
+            ?.addOnSuccessListener {
+                status.text = "Translating on this phone…"
+                translator?.translate(value)
+                    ?.addOnSuccessListener { translated ->
+                        output.text = translated
+                        status.text = "Translation complete on this phone."
+                        showFloatingTranslation(translated)
+                    }
+                    ?.addOnFailureListener { error ->
+                        status.text = "Translation failed: ${error.localizedMessage ?: "try again"}"
+                    }
+            }
+            ?.addOnFailureListener { error ->
+                status.text = "Could not download language model: ${error.localizedMessage ?: "check internet"}"
+            }
     }
 
     companion object {
