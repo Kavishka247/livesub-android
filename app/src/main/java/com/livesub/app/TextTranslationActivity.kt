@@ -37,6 +37,15 @@ import com.google.mlkit.nl.translate.Translation
 import com.google.mlkit.nl.translate.Translator
 import com.google.mlkit.nl.translate.TranslatorOptions
 import com.google.mlkit.nl.translate.TranslateLanguage
+import dev.ffmpegkit.tesseract.TesseractOCR
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.File
+import java.net.URL
 
 /**
  * Explicit, user-initiated selected-text translation.
@@ -70,7 +79,37 @@ class TextTranslationActivity : Activity() {
     private lateinit var output: TextView
     private lateinit var target: Spinner
     private lateinit var source: Spinner
-    private lateinit var ocrScript: Spinner
+    private lateinit var ocrLanguage: Spinner
+    private val ocrScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+    private val ocrLanguages = listOf(
+        "Afrikaans" to "afr", "Amharic" to "amh", "Arabic" to "ara",
+        "Assamese" to "asm", "Azerbaijani" to "aze", "Belarusian" to "bel",
+        "Bengali" to "ben", "Tibetan" to "bod", "Bosnian" to "bos",
+        "Bulgarian" to "bul", "Catalan" to "cat", "Cebuano" to "ceb",
+        "Chinese (Simplified)" to "chi_sim", "Chinese (Traditional)" to "chi_tra",
+        "Croatian" to "hrv", "Czech" to "ces", "Danish" to "dan",
+        "German" to "deu", "Greek" to "ell", "English" to "eng",
+        "Esperanto" to "epo", "Estonian" to "est", "Persian" to "fas",
+        "Finnish" to "fin", "French" to "fra", "Irish" to "gle",
+        "Gujarati" to "guj", "Haitian Creole" to "hat", "Hebrew" to "heb",
+        "Hindi" to "hin", "Hungarian" to "hun", "Armenian" to "hye",
+        "Indonesian" to "ind", "Icelandic" to "isl", "Italian" to "ita",
+        "Japanese" to "jpn", "Javanese" to "jav", "Kannada" to "kan",
+        "Georgian" to "kat", "Kazakh" to "kaz", "Khmer" to "khm",
+        "Korean" to "kor", "Lao" to "lao", "Latin" to "lat",
+        "Latvian" to "lav", "Lithuanian" to "lit", "Malayalam" to "mal",
+        "Marathi" to "mar", "Macedonian" to "mkd", "Maltese" to "mlt",
+        "Mongolian" to "mon", "Burmese" to "mya", "Nepali" to "nep",
+        "Dutch" to "nld", "Norwegian" to "nor", "Oriya" to "ori",
+        "Punjabi" to "pan", "Polish" to "pol", "Portuguese" to "por",
+        "Pashto" to "pus", "Romanian" to "ron", "Russian" to "rus",
+        "Sinhala" to "sin", "Slovak" to "slk", "Slovenian" to "slv",
+        "Albanian" to "sqi", "Serbian" to "srp", "Spanish" to "spa",
+        "Swahili" to "swa", "Swedish" to "swe", "Tamil" to "tam",
+        "Telugu" to "tel", "Thai" to "tha", "Turkish" to "tur",
+        "Ukrainian" to "ukr", "Urdu" to "urd", "Uzbek" to "uzb",
+        "Vietnamese" to "vie", "Yiddish" to "yid"
+    )
     private lateinit var status: TextView
     private var translator: Translator? = null
     private var floatingManager: WindowManager? = null
@@ -128,13 +167,13 @@ class TextTranslationActivity : Activity() {
             setOnClickListener { translateText() }
         }
         root.addView(translate, LinearLayout.LayoutParams(-1, ViewGroup.LayoutParams.WRAP_CONTENT))
-        root.addView(heading("Photo OCR script (5 script families supported by this offline OCR engine)", 15f))
-        ocrScript = Spinner(this)
-        ocrScript.adapter = ArrayAdapter(
+        root.addView(heading("Photo text language (multilingual offline OCR)", 15f))
+        ocrLanguage = Spinner(this)
+        ocrLanguage.adapter = ArrayAdapter(
             this, android.R.layout.simple_spinner_dropdown_item,
-            listOf("Latin (English / European)", "Chinese", "Devanagari (Hindi)", "Japanese", "Korean")
+            ocrLanguages.map { it.first }
         )
-        root.addView(ocrScript)
+        root.addView(ocrLanguage)
         root.addView(Button(this).apply {
             text = "Extract text from photo"
             setOnClickListener {
@@ -217,24 +256,46 @@ class TextTranslationActivity : Activity() {
     }
 
     private fun recognizeBitmap(bitmap: Bitmap) {
-        status.text = "Reading selected area on this phone…"
-        val recognizer: TextRecognizer = when (ocrScript.selectedItemPosition) {
-            1 -> TextRecognition.getClient(ChineseTextRecognizerOptions.Builder().build())
-            2 -> TextRecognition.getClient(DevanagariTextRecognizerOptions.Builder().build())
-            3 -> TextRecognition.getClient(JapaneseTextRecognizerOptions.Builder().build())
-            4 -> TextRecognition.getClient(KoreanTextRecognizerOptions.Builder().build())
-            else -> TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
-        }
-        recognizer.process(InputImage.fromBitmap(bitmap, 0))
-            .addOnSuccessListener { result ->
+        val (languageName, languageCode) = ocrLanguages[ocrLanguage.selectedItemPosition]
+        status.text = "Preparing " + languageName + " OCR model…"
+        ocrScope.launch {
+            val ocr = TesseractOCR()
+            try {
+                val installed = withContext(Dispatchers.IO) {
+                    ocr.getAvailableLanguages(this@TextTranslationActivity)
+                }
+                if (languageCode !in installed) {
+                    status.text = "Downloading " + languageName + " OCR pack (one-time)…"
+                    val modelFile = withContext(Dispatchers.IO) {
+                        val destination = File(cacheDir, languageCode + ".traineddata")
+                        if (!destination.exists() || destination.length() == 0L) {
+                            val connection = URL("https://raw.githubusercontent.com/tesseract-ocr/tessdata_fast/main/" + languageCode + ".traineddata").openConnection()
+                            connection.connectTimeout = 20000
+                            connection.readTimeout = 30000
+                            connection.getInputStream().use { source ->
+                                destination.outputStream().use { target -> source.copyTo(target) }
+                            }
+                        }
+                        destination
+                    }
+                    if (!modelFile.exists() || modelFile.length() == 0L) throw IllegalStateException("Language pack download was empty.")
+                    ocr.addLanguage(this@TextTranslationActivity, languageCode, modelFile)
+                }
+                status.text = "Reading selected area in " + languageName + "…"
+                ocr.initialize(this@TextTranslationActivity, languageCode)
+                val result = ocr.recognize(bitmap)
                 input.setText(result.text)
-                status.text = if (result.text.isBlank()) "No readable text found in that area." else "Selected text extracted. Choose a language and translate."
-                recognizer.close()
+                status.text = if (result.text.isBlank()) {
+                    "No readable " + languageName + " text found. Try a clearer photo."
+                } else {
+                    languageName + " text extracted (" + result.confidence + "% OCR confidence). Choose a target language and translate."
+                }
+            } catch (error: Exception) {
+                status.text = "Photo OCR failed: " + (error.localizedMessage ?: "check internet and try again")
+            } finally {
+                ocr.release()
             }
-            .addOnFailureListener { error ->
-                status.text = "Photo OCR failed: " + (error.localizedMessage ?: "try another image")
-                recognizer.close()
-            }
+        }
     }
 
     private class CropSelectionView(context: Context, private val bitmap: Bitmap) : View(context) {
@@ -565,6 +626,7 @@ class TextTranslationActivity : Activity() {
         removeFloatingTranslation()
         translator?.close()
         translator = null
+        ocrScope.cancel()
         super.onDestroy()
     }
 }
