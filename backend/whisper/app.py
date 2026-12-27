@@ -6,12 +6,15 @@ from pydantic import BaseModel, Field
 from faster_whisper import WhisperModel
 
 MODEL_ID=os.getenv("LIVESUB_ASR_MODEL","large-v3-turbo")
+ASR_DEVICE=os.getenv("LIVESUB_ASR_DEVICE","auto")
+ASR_COMPUTE_TYPE=os.getenv("LIVESUB_ASR_COMPUTE_TYPE","default")
 API_KEY=os.getenv("LIVESUB_API_KEY","")
 model=None
 
 class TranscribeRequest(BaseModel):
     audio_base64: str = Field(min_length=1,max_length=1200000)
     source_language: Optional[str] = "auto"
+    recent_context: list[str] = Field(default_factory=list, max_length=6)
 
 def auth(value):
     if not API_KEY: raise HTTPException(503,"LIVESUB_API_KEY is not configured")
@@ -20,7 +23,7 @@ def auth(value):
 @asynccontextmanager
 async def lifespan(app):
     global model
-    model=WhisperModel(MODEL_ID,device="cpu",compute_type="int8",cpu_threads=max(1,int(os.getenv("LIVESUB_ASR_CPU_THREADS","2"))))
+    model=WhisperModel(MODEL_ID,device=ASR_DEVICE,compute_type=ASR_COMPUTE_TYPE,cpu_threads=max(1,int(os.getenv("LIVESUB_ASR_CPU_THREADS","2"))))
     yield
     model=None
 
@@ -45,7 +48,11 @@ def transcribe(req:TranscribeRequest,x_api_key:Optional[str]=Header(default=None
     lang=(req.source_language or "auto").strip().lower().split("-",1)[0]
     if lang in ("","auto","und"): lang=None
     try:
-        segments,info=model.transcribe(buf,language=lang,beam_size=1,vad_filter=True,condition_on_previous_text=False)
+        context = [str(item).strip()[:180] for item in req.recent_context[-3:] if str(item).strip()]
+        options = {"language": lang, "beam_size": 5, "vad_filter": True, "condition_on_previous_text": False}
+        if context:
+            options["initial_prompt"] = "Recent dialogue context (reference only): " + " ".join(context)
+        segments,info=model.transcribe(buf,**options)
         transcript=" ".join(s.text.strip() for s in segments).strip()
-        return {"transcript":transcript,"source_language":(info.language or "und").lower(),"speech_detected":bool(transcript),"model":MODEL_ID}
+        return {"recognized_text":transcript,"transcript":transcript,"source_language":(info.language or "und").lower(),"speech_detected":bool(transcript),"model":MODEL_ID,"asr_device":ASR_DEVICE,"asr_compute_type":ASR_COMPUTE_TYPE}
     except Exception as exc: raise HTTPException(502,"Whisper transcription failed: "+type(exc).__name__)
