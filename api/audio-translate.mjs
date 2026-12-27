@@ -11,7 +11,7 @@ export default async function handler(req,res){
   if(typeof input?.target_language!=="string"||!input.target_language.trim()) return res.status(422).json({detail:"target_language is required"});
   const base=String(process.env.LIVESUB_TRANSLATION_SERVER_URL||"").trim().replace(/\/+$/,"");
   const key=String(process.env.LIVESUB_API_KEY||"").trim();
-  if(!base||!key) return res.status(503).json({ready:false,translation_mode:"self_hosted_whisper_madlad400",detail:"The free self-hosted LiveSub server is not connected yet. Configure LIVESUB_TRANSLATION_SERVER_URL and LIVESUB_API_KEY after the Colab server starts."});
+  if(!base||!key) return res.status(503).json({ready:false,translation_mode:"self_hosted_whisper_madlad400",detail:"The self-hosted LiveSub server is not connected yet. Configure LIVESUB_TRANSLATION_SERVER_URL and LIVESUB_API_KEY after a compatible server is deployed."});
   try{
     const upstream=await fetch(base+"/audio-translate",{
       method:"POST",
