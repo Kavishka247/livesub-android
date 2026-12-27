@@ -357,7 +357,7 @@ class TextTranslationActivity : Activity() {
         var initialDistance = 0f
         var initialWidth = params.width
         var initialHeight = 0
-        panel.setOnTouchListener { view, event ->
+        title.setOnTouchListener { _, event ->
             when (event.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
                     downX = event.rawX
@@ -384,7 +384,7 @@ class TextTranslationActivity : Activity() {
                         val scale = (distance / initialDistance).coerceIn(0.65f, 1.8f)
                         params.width = (initialWidth * scale).toInt().coerceIn(220, resources.displayMetrics.widthPixels)
                         params.height = (initialHeight * scale).toInt().coerceIn(130, (resources.displayMetrics.heightPixels * 0.8f).toInt())
-                        try { floatingManager?.updateViewLayout(view, params) } catch (_: Exception) {}
+                        try { floatingManager?.updateViewLayout(panel, params) } catch (_: Exception) {}
                     } else {
                         params.x = (startX + event.rawX - downX).toInt().coerceAtLeast(0)
                         params.y = (startY + event.rawY - downY).toInt().coerceAtLeast(0)
