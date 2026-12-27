@@ -1,4 +1,4 @@
-name: LiveSub real-video audio pipeline test
+name: LiveSub Cloudflare real-video audio pipeline test
 
 on:
   push:
@@ -6,6 +6,7 @@ on:
     paths:
       - ".github/workflows/audio-translation-test.yml"
       - "scripts/audio-translation-test.mjs"
+      - "cloudflare-worker/src/index.ts"
 
 permissions:
   contents: read
@@ -21,18 +22,18 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y ffmpeg
-      - name: Send real video audio through LiveSub production pipeline
+      - name: Send sample video audio through LiveSub Cloudflare pipeline
         env:
           AUDIO_TEST_URL: https://diffio.ai/media/press/remove-background-noise-from-outdoor-interview-video_editorial_30s.mp4?v=ea8d8aab33
           TARGET_LANGUAGE: Sinhala
-          LIVESUB_SERVER_URL: https://livesub-translation.vercel.app/api
+          LIVESUB_SERVER_URL: https://livesub-translation.kavishkaakalanka274.workers.dev
           LIVESUB_API_KEY: ${{ secrets.LIVESUB_API_KEY }}
         run: node scripts/audio-translation-test.mjs
-      - name: Upload detailed real-audio report
+      - name: Upload detailed audio report
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: livesub-real-video-audio-report
+          name: livesub-cloudflare-audio-report
           path: |
             livesub-audio-test-report.md
             livesub-audio-test-report.json
