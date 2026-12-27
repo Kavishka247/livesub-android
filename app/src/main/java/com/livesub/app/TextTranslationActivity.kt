@@ -269,7 +269,7 @@ class TextTranslationActivity : Activity() {
                 if (languageCode != "eng" && languageCode !in installed) {
                     status.text = "Downloading " + languageName + " OCR pack (one-time)…"
                     val modelFile = withContext(Dispatchers.IO) {
-                        // Keep OCR packs in persistent app storage; cacheDir can be cleared by Android.
+                        // Download to a temporary file; addLanguage copies it into persistent tessdata storage.
                         val modelDirectory = cacheDir
                         val destination = File(modelDirectory, languageCode + ".traineddata")
                         if (!destination.exists() || destination.length() < 10_000L) {
