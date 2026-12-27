@@ -406,8 +406,8 @@ class SubtitleOverlayService : Service() {
             if (sessionId != playbackSessionId) return@translateAudio
             result.onSuccess { subtitleResult ->
                 val translated = subtitleResult.translatedText
+                val sourceText = subtitleResult.transcript.ifBlank { translated }
                 if (translated.isNotBlank()) {
-                    val sourceText = subtitleResult.transcript.ifBlank { translated }
                     val detectedSource = subtitleResult.sourceLanguage.substringBefore("-").lowercase()
                     if (autoDetectSource && sourceLocale == "auto" && detectedSource.isNotBlank() && detectedSource != "und") {
                         sourceLocale = detectedSource
@@ -420,6 +420,10 @@ class SubtitleOverlayService : Service() {
                             showText(SubtitleContextMemory.formatForOverlay(translated))
                         }
                     }
+                } else if (sourceText.isNotBlank()) {
+                    // Whisper on the Worker returns the transcript; ML Kit detects
+                    // its language on-device before the /translate request.
+                    translatePlaybackTranscript(sourceText, endpoint, apiKey)
                 }
             }.onFailure { error ->
                 Log.w("LiveSubTest", "Audio translation request failed: ${error.message ?: error.javaClass.simpleName}")
