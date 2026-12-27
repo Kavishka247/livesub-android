@@ -86,10 +86,13 @@ export default {
     }
 
     if (url.pathname === "/health" && request.method === "GET") {
-      if (!authorized(request, env)) return json({ detail: "Invalid API key. The app key must match the server's LIVESUB_API_KEY secret." }, 401);
+      if (!authorized(request, env)) {
+        return json({ detail: "Invalid API key. The app key must match the server's LIVESUB_API_KEY secret." }, 401);
+      }
       return json({
         status: "ok",
         ready: true,
+        client_key_valid: true,
         asr_model: ASR_MODEL,
         translation_model: TRANSLATION_MODEL,
         device: "cloudflare-workers-ai",
@@ -134,11 +137,13 @@ export default {
         };
         if (source && source !== "auto") options.language = source;
         if (context.length) options.initial_prompt = context.join(" ").slice(-400);
-        const result = await env.AI.run(ASR_MODEL, options) as { text?: string; vtt?: string };
+        const result = await env.AI.run(ASR_MODEL, options) as { text?: string; vtt?: string; language?: string };
         const recognized = (result?.text || "").trim();
+        const detectedLanguage = languageCode(result?.language) || source || "und";
         return json({
           recognized_text: recognized,
           speech_detected: recognized.length > 0,
+          source_language: detectedLanguage,
           model: ASR_MODEL,
           segments_vtt: result?.vtt || "",
         });
