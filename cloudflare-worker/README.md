@@ -15,9 +15,9 @@ It also retains `/transcribe`, `/translate`, and authenticated `/health`.
 
 The translation adapter maps language codes to M2M100 language names. Sinhala (`si`) and Tamil (`ta`) are included in the model's published 100-language coverage. Only language codes present in the Worker's `LANGUAGES` map are accepted by this adapter; extend and validate the map before using other app languages.
 
-## Important automatic-detection limitation
+## Automatic source-language detection
 
-The documented Cloudflare Whisper response schema exposes transcription text and subtitle segments, but does not guarantee a detected-language field. The Worker uses a language field if the provider returns one; otherwise it uses the source language sent by the app. If the app sends `source_language: "auto"` and Whisper does not return a language, the Worker returns HTTP 422 rather than guessing. Automatic source-language detection is therefore **not yet verified end-to-end**.
+Cloudflare's documented Whisper response does not guarantee a detected-language field. For automatic mode, the Worker therefore returns the transcript without a translation when no source-language value is available. The Android app then uses its existing on-device ML Kit Language ID and calls the Worker's `/translate` endpoint with the detected language. For a manually selected source language, the Worker can perform transcription and translation in one request. This path is implemented in the repository, but still needs a deployed live-device test.
 
 ## Free-tier limits and cost
 
