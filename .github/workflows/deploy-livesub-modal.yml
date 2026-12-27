@@ -32,14 +32,8 @@ jobs:
           test -n "$MODAL_TOKEN_ID" || { echo "Missing MODAL_TOKEN_ID repository secret"; exit 1; }
           test -n "$MODAL_TOKEN_SECRET" || { echo "Missing MODAL_TOKEN_SECRET repository secret"; exit 1; }
           test -n "$LIVESUB_API_KEY" || { echo "Missing LIVESUB_API_KEY repository secret"; exit 1; }
-      - name: Create or update LiveSub API secret
-        env:
-          MODAL_TOKEN_ID: ${{ secrets.MODAL_TOKEN_ID }}
-          MODAL_TOKEN_SECRET: ${{ secrets.MODAL_TOKEN_SECRET }}
-          LIVESUB_API_KEY: ${{ secrets.LIVESUB_API_KEY }}
-        run: |
-          modal secret create livesub-api-key "LIVESUB_API_KEY=$LIVESUB_API_KEY" || \
-            modal secret update livesub-api-key "LIVESUB_API_KEY=$LIVESUB_API_KEY"
+      # The Modal secret livesub-api-key was already created successfully.
+      # Keep it in Modal and do not attempt an unsupported "modal secret update".
       - name: Deploy LiveSub translation server
         env:
           MODAL_TOKEN_ID: ${{ secrets.MODAL_TOKEN_ID }}
