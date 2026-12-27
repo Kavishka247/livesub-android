@@ -24,7 +24,9 @@ object AudioChunkTranslationClient {
     // A bounded queue prevents subtitles from drifting many seconds behind playback.
     private val requests = ThreadPoolExecutor(
         1, 1, 0L, TimeUnit.MILLISECONDS,
-        ArrayBlockingQueue(1),
+        // Keep two waiting segments so temporary inference delays do not immediately
+        // discard the next complete speech window. The queue remains bounded.
+        ArrayBlockingQueue(2),
         { task -> Thread(task, "LiveSubWhisperASR").apply { isDaemon = true } },
         { task, executor ->
             val oldest = executor.queue.poll()
