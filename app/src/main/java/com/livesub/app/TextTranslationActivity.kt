@@ -315,6 +315,20 @@ class TextTranslationActivity : Activity() {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.END or Gravity.CENTER_VERTICAL
         }
+        panel.addView(resizeHandle)
+        val type = if (Build.VERSION.SDK_INT >= 26) WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY else WindowManager.LayoutParams.TYPE_PHONE
+        val params = WindowManager.LayoutParams(
+            (resources.displayMetrics.widthPixels * 0.78f).toInt().coerceAtLeast(240),
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            type,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
+            PixelFormat.TRANSLUCENT
+        ).apply {
+            gravity = Gravity.TOP or Gravity.START
+            x = 24
+            y = (resources.displayMetrics.heightPixels * 0.35f).toInt()
+        }
+        floatingParams = params
         fun adjustSize(widthDelta: Int = 0, heightDelta: Int = 0) {
             val currentHeight = if (params.height > 0) params.height else panel.height
             params.width = (params.width + widthDelta).coerceIn(220, resources.displayMetrics.widthPixels)
@@ -336,20 +350,6 @@ class TextTranslationActivity : Activity() {
                 setOnClickListener { action() }
             })
         }
-        panel.addView(resizeHandle)
-        val type = if (Build.VERSION.SDK_INT >= 26) WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY else WindowManager.LayoutParams.TYPE_PHONE
-        val params = WindowManager.LayoutParams(
-            (resources.displayMetrics.widthPixels * 0.78f).toInt().coerceAtLeast(240),
-            WindowManager.LayoutParams.WRAP_CONTENT,
-            type,
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
-            PixelFormat.TRANSLUCENT
-        ).apply {
-            gravity = Gravity.TOP or Gravity.START
-            x = 24
-            y = (resources.displayMetrics.heightPixels * 0.35f).toInt()
-        }
-        floatingParams = params
         var downX = 0f
         var downY = 0f
         var startX = 0
