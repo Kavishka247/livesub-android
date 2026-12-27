@@ -104,7 +104,7 @@ class TextTranslationActivity : Activity() {
         "Dutch" to "nld", "Norwegian" to "nor", "Oriya" to "ori",
         "Punjabi" to "pan", "Polish" to "pol", "Portuguese" to "por",
         "Pashto" to "pus", "Romanian" to "ron", "Russian" to "rus",
-        "Sinhala" to "sin", "Slovak" to "slk", "Slovenian" to "slv",
+        "Slovak" to "slk", "Slovenian" to "slv",
         "Albanian" to "sqi", "Serbian" to "srp", "Spanish" to "spa",
         "Swahili" to "swa", "Swedish" to "swe", "Tamil" to "tam",
         "Telugu" to "tel", "Thai" to "tha", "Turkish" to "tur",
@@ -266,7 +266,7 @@ class TextTranslationActivity : Activity() {
                 val installed = withContext(Dispatchers.IO) {
                     ocr.getAvailableLanguages(this@TextTranslationActivity)
                 }
-                if (languageCode !in installed) {
+                if (languageCode != "eng" && languageCode !in installed) {
                     status.text = "Downloading " + languageName + " OCR pack (one-time)…"
                     val modelFile = withContext(Dispatchers.IO) {
                         // Keep OCR packs in persistent app storage; cacheDir can be cleared by Android.
