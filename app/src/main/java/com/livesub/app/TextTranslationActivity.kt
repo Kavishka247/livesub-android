@@ -25,7 +25,12 @@ import android.widget.*
 import android.net.Uri
 import com.google.mlkit.vision.common.InputImage
 import com.google.mlkit.vision.text.TextRecognition
+import com.google.mlkit.vision.text.TextRecognizer
 import com.google.mlkit.vision.text.latin.TextRecognizerOptions
+import com.google.mlkit.vision.text.chinese.ChineseTextRecognizerOptions
+import com.google.mlkit.vision.text.devanagari.DevanagariTextRecognizerOptions
+import com.google.mlkit.vision.text.japanese.JapaneseTextRecognizerOptions
+import com.google.mlkit.vision.text.korean.KoreanTextRecognizerOptions
 import com.google.mlkit.common.model.DownloadConditions
 import com.google.mlkit.nl.languageid.LanguageIdentification
 import com.google.mlkit.nl.translate.Translation
@@ -50,6 +55,7 @@ class TextTranslationActivity : Activity() {
     private lateinit var input: EditText
     private lateinit var output: TextView
     private lateinit var target: Spinner
+    private lateinit var ocrScript: Spinner
     private lateinit var status: TextView
     private var translator: Translator? = null
     private var floatingManager: WindowManager? = null
@@ -100,6 +106,13 @@ class TextTranslationActivity : Activity() {
             setOnClickListener { translateText() }
         }
         root.addView(translate, LinearLayout.LayoutParams(-1, ViewGroup.LayoutParams.WRAP_CONTENT))
+        root.addView(heading("Photo text script", 15f))
+        ocrScript = Spinner(this)
+        ocrScript.adapter = ArrayAdapter(
+            this, android.R.layout.simple_spinner_dropdown_item,
+            listOf("Latin (English / European)", "Chinese", "Devanagari (Hindi)", "Japanese", "Korean")
+        )
+        root.addView(ocrScript)
         root.addView(Button(this).apply {
             text = "Extract text from photo"
             setOnClickListener {
@@ -134,7 +147,19 @@ class TextTranslationActivity : Activity() {
         if (requestCode != REQUEST_PHOTO || resultCode != RESULT_OK) return
         val uri: Uri = data?.data ?: return
         try {
-            val bitmap = contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it) }
+            // Decode bounds first and downsample large photos for low-memory phones.
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
+            if (bounds.outWidth <= 0 || bounds.outHeight <= 0) {
+                status.text = "Could not read this photo."
+                return
+            }
+            var sample = 1
+            while (bounds.outWidth / sample > 2560 || bounds.outHeight / sample > 2560) sample *= 2
+            val decodeOptions = BitmapFactory.Options().apply { inSampleSize = sample }
+            val bitmap = contentResolver.openInputStream(uri)?.use {
+                BitmapFactory.decodeStream(it, null, decodeOptions)
+            }
             if (bitmap == null) {
                 status.text = "Could not open this photo."
                 return
@@ -171,7 +196,13 @@ class TextTranslationActivity : Activity() {
 
     private fun recognizeBitmap(bitmap: Bitmap) {
         status.text = "Reading selected area on this phone…"
-        val recognizer = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
+        val recognizer: TextRecognizer = when (ocrScript.selectedItemPosition) {
+            1 -> TextRecognition.getClient(ChineseTextRecognizerOptions.Builder().build())
+            2 -> TextRecognition.getClient(DevanagariTextRecognizerOptions.Builder().build())
+            3 -> TextRecognition.getClient(JapaneseTextRecognizerOptions.Builder().build())
+            4 -> TextRecognition.getClient(KoreanTextRecognizerOptions.Builder().build())
+            else -> TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
+        }
         recognizer.process(InputImage.fromBitmap(bitmap, 0))
             .addOnSuccessListener { result ->
                 input.setText(result.text)
