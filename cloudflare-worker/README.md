@@ -1,39 +1,46 @@
-# LiveSub Cloudflare Worker — two-stage speech pipeline
+# LiveSub Cloudflare Worker — Android audio translation adapter
 
-This Worker provides LiveSub's free-tier cloud inference path:
+This Worker now implements the Android app's expected `POST /audio-translate` contract.
 
-1. **Speech recognition:** `@cf/openai/whisper-large-v3-turbo` transcribes each 16 kHz mono PCM playback chunk.
-2. **Language detection:** the Android app uses ML Kit Language ID on the recognized text when the source language is set to automatic.
-3. **Text translation:** `@cf/meta/m2m100-1.2b` translates the recognized text into the selected target language.
+## Pipeline
 
-The Worker wraps raw PCM in a WAV container before calling Whisper. Audio is sent only for the active subtitle session; this Worker does not intentionally store audio.
+1. Accepts mono 16 kHz PCM16 audio as `audio_base64`.
+2. Wraps PCM in WAV and calls Cloudflare Whisper Large V3 Turbo.
+3. Sends the transcript to Meta M2M100 1.2B for the selected target language.
+4. Returns `transcript`, `translated_text`, and `source_language` to the Android app.
 
-## API
+It also retains `/transcribe`, `/translate`, and authenticated `/health`.
 
-- `GET /health` — authenticated readiness check; reports both model IDs.
-- `POST /transcribe` — authenticated. Accepts `audio_base64` (raw 16 kHz mono PCM), optional `source_language`, and `recent_context`. Returns `recognized_text`.
-- `POST /translate` — authenticated. Accepts `text`, detected `source_language`, `target_language`, and `recent_context`. Returns `translated_text`.
+## Language support
 
-## Limits and quality
+The translation adapter maps language codes to M2M100 language names. Sinhala (`si`) and Tamil (`ta`) are included in the model's published 100-language coverage. Only language codes present in the Worker's `LANGUAGES` map are accepted by this adapter; extend and validate the map before using other app languages.
 
-- Workers AI Free has a daily inference allowance (currently 10,000 Neurons/day); it is not unlimited. When exhausted, inference requests can fail until the daily reset. Check current provider limits and pricing before public release.
-- Whisper is a batch ASR model, not a true continuous WebSocket streaming recognizer. Current Android capture sends short chunks, so there can still be a few seconds of delay and chunk-boundary errors.
-- M2M100 is a multilingual translation model, not a dialogue-aware LLM or human subtitle editor. It does not guarantee film-level translation, preserve every idiom, or support every possible language pair equally.
-- Context is supplied as a Whisper recognition hint. The current M2M100 adapter does not yet perform context-aware subtitle rewriting.
-- Validate every intended source/target language pair, accents, fast dialogue, names, music, overlapping speakers, timing and omissions before claiming production quality.
-- Free-tier quota and model availability can change. Do not promise unlimited service or use this prototype as a guaranteed public multi-user backend.
+## Important automatic-detection limitation
 
-## Secrets
+The documented Cloudflare Whisper response schema exposes transcription text and subtitle segments, but does not guarantee a detected-language field. The Worker uses a language field if the provider returns one; otherwise it uses the source language sent by the app. If the app sends `source_language: "auto"` and Whisper does not return a language, the Worker returns HTTP 422 rather than guessing. Automatic source-language detection is therefore **not yet verified end-to-end**.
 
-Set a private secret named `LIVESUB_API_KEY` in Cloudflare and use the same value in LiveSub's server settings. Never commit or paste the key into chat, source files or APK build configuration.
+## Free-tier limits and cost
+
+Workers AI currently includes 10,000 Neurons per day on the Free plan. This is a daily allowance, not unlimited use. Whisper audio and M2M100 translation both consume that allowance; requests may fail after it is exhausted. Check the current Cloudflare pricing page before relying on the quota for frequent or long video sessions.
 
 ## Deploy
 
-The repository's GitHub Actions workflow deploys this folder to the Worker after changes reach `main`. It requires the GitHub repository secrets `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID` and `LIVESUB_API_KEY`.
+The repository workflow is intentionally manual-only. Deployment requires the Cloudflare account's existing GitHub repository secrets:
+- `CLOUDFLARE_API_TOKEN`
+- `CLOUDFLARE_ACCOUNT_ID`
+- `LIVESUB_API_KEY`
 
-The Worker name is `livesub-translation`; the current default app URL is:
+The app's server URL should be the Worker base URL, and the app's API key must exactly match the Worker's `LIVESUB_API_KEY` secret.
 
-`https://livesub-translation.kavishkaakalanka274.workers.dev`
+Do not expose the API key in source code, commit it, or send it in chat. Keep the Worker behind HTTPS.
+
+## Quality and privacy limits
+
+- This is a two-stage transcription + machine translation pipeline, not film-grade subtitle localization.
+- Whisper batch inference and sequential translation can add delay; dropped or overlapping dialogue still needs real-device testing.
+- Sinhala/Tamil being listed as supported languages does not prove high quality for every language pair.
+- The Worker does not intentionally persist submitted audio; Cloudflare model data-retention and service terms should be reviewed before public release.
+- No unlimited free quota or 24/7 uptime is promised.
 
 ## Official references
 
