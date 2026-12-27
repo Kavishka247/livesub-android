@@ -148,26 +148,25 @@ class TextTranslationActivity : Activity() {
 
     private fun showCropSelection(bitmap: Bitmap) {
         val cropView = CropSelectionView(this, bitmap)
-        AlertDialog.Builder(this)
+        val dialog = AlertDialog.Builder(this)
             .setTitle("Select text area")
             .setMessage("Drag across the part of the photo or screenshot you want LiveSub to read.")
-            .setView(cropView, 12, 8, 12, 8)
+            .setView(cropView)
             .setNegativeButton("Cancel", null)
             .setPositiveButton("Read selected area", null)
-            .create().also { dialog ->
-                dialog.setOnShowListener {
-                    dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
-                        val cropped = cropView.getCroppedBitmap()
-                        if (cropped == null) {
-                            status.text = "Select a region first."
-                            return@setOnClickListener
-                        }
-                        dialog.dismiss()
-                        recognizeBitmap(cropped)
-                    }
+            .create()
+        dialog.setOnShowListener {
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                val cropped = cropView.getCroppedBitmap()
+                if (cropped == null) {
+                    status.text = "Select a region first."
+                    return@setOnClickListener
                 }
-                dialog.show()
+                dialog.dismiss()
+                recognizeBitmap(cropped)
             }
+        }
+        dialog.show()
     }
 
     private fun recognizeBitmap(bitmap: Bitmap) {
@@ -372,7 +371,7 @@ class TextTranslationActivity : Activity() {
                         val dy = event.getY(0) - event.getY(1)
                         initialDistance = kotlin.math.sqrt(dx * dx + dy * dy)
                         initialWidth = params.width
-                        initialHeight = view.height
+                        initialHeight = panel.height
                     }
                     true
                 }
@@ -388,7 +387,7 @@ class TextTranslationActivity : Activity() {
                     } else {
                         params.x = (startX + event.rawX - downX).toInt().coerceAtLeast(0)
                         params.y = (startY + event.rawY - downY).toInt().coerceAtLeast(0)
-                        try { floatingManager?.updateViewLayout(view, params) } catch (_: Exception) {}
+                        try { floatingManager?.updateViewLayout(panel, params) } catch (_: Exception) {}
                     }
                     true
                 }
