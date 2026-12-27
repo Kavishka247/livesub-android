@@ -8,6 +8,10 @@ import android.content.Intent
 import android.os.Bundle
 import android.view.ViewGroup
 import android.widget.*
+import android.net.Uri
+import com.google.mlkit.vision.common.InputImage
+import com.google.mlkit.vision.text.TextRecognition
+import com.google.mlkit.vision.text.latin.TextRecognizerOptions
 import com.google.mlkit.common.model.DownloadConditions
 import com.google.mlkit.nl.languageid.LanguageIdentification
 import com.google.mlkit.nl.translate.Translation
@@ -78,6 +82,13 @@ class TextTranslationActivity : Activity() {
             setOnClickListener { translateText() }
         }
         root.addView(translate, LinearLayout.LayoutParams(-1, ViewGroup.LayoutParams.WRAP_CONTENT))
+        root.addView(Button(this).apply {
+            text = "Extract text from photo"
+            setOnClickListener {
+                val picker = Intent(Intent.ACTION_GET_CONTENT).apply { type = "image/*" }
+                startActivityForResult(Intent.createChooser(picker, "Choose a photo"), REQUEST_PHOTO)
+            }
+        }, LinearLayout.LayoutParams(-1, ViewGroup.LayoutParams.WRAP_CONTENT))
         status = heading("Models download the first time. After download, supported languages can work offline.", 13f)
         status.setTextColor(0xFFFFD18A.toInt())
         root.addView(status)
@@ -97,6 +108,30 @@ class TextTranslationActivity : Activity() {
             }
         }, LinearLayout.LayoutParams(-1, ViewGroup.LayoutParams.WRAP_CONTENT))
         setContentView(ScrollView(this).apply { addView(root) })
+    }
+
+    @Deprecated("Android activity result API")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode != REQUEST_PHOTO || resultCode != RESULT_OK) return
+        val uri: Uri = data?.data ?: return
+        status.text = "Reading text from photo on this phone…"
+        try {
+            val image = InputImage.fromFilePath(this, uri)
+            val recognizer = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
+            recognizer.process(image)
+                .addOnSuccessListener { result ->
+                    input.setText(result.text)
+                    status.text = if (result.text.isBlank()) "No readable text found in this photo." else "Photo text extracted. Choose a language and translate."
+                    recognizer.close()
+                }
+                .addOnFailureListener { error ->
+                    status.text = "Photo text extraction failed: " + (error.localizedMessage ?: "try another image")
+                    recognizer.close()
+                }
+        } catch (error: Exception) {
+            status.text = "Could not open this photo: " + (error.localizedMessage ?: "try again")
+        }
     }
 
     private fun translateText() {
@@ -152,6 +187,10 @@ class TextTranslationActivity : Activity() {
             .addOnFailureListener { error ->
                 status.text = "Language detection failed: ${error.localizedMessage ?: "try again"}"
             }
+    }
+
+    companion object {
+        private const val REQUEST_PHOTO = 71
     }
 
     override fun onDestroy() {
