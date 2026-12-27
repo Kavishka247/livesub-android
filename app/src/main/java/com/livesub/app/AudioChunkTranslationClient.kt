@@ -127,7 +127,7 @@ object AudioChunkTranslationClient {
                         put("recent_context", JSONArray(recentContextProvider().takeLast(3)))
                     }.toString()
                     val asr = request(endpoint, "/transcribe", apiKey, "POST", transcribeBody, 30000)
-                    val transcript = asr.optString("recognized_text").trim()
+                    val transcript = asr.optString("recognized_text", asr.optString("transcript")).trim()
                     var detected = asr.optString("source_language").trim().substringBefore("-").lowercase()
                     if (detected.isBlank()) detected = sourceLanguageProvider().substringBefore("-").lowercase()
                     if (transcript.isBlank()) {
