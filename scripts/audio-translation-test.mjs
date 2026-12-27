@@ -52,8 +52,8 @@ try {
   run(["-y","-i",input,"-vn","-ac","1","-ar","16000","-f","s16le",pcmPath]);
   const pcm = await readFile(pcmPath);
   const bytesPerSecond = 16000 * 2;
-  const windowBytes = Math.round(1.8 * bytesPerSecond);
-  const overlapBytes = Math.round(0.25 * bytesPerSecond);
+  const windowBytes = Math.round(4.0 * bytesPerSecond);
+  const overlapBytes = Math.round(0.5 * bytesPerSecond);
   let offset = 0;
   let recentContext = [];
   let index = 0;
@@ -121,7 +121,7 @@ try {
     average_latency_ms: latencies.length ? Math.round(latencies.reduce((a,b)=>a+b,0)/latencies.length) : 0,
     p95_latency_ms: percentile(0.95), exact_repeated_translation_count: duplicates,
     limitations: [
-      "This tests the Cloudflare server endpoints using the same 1.8-second overlapping windows as the app.",
+      "This tests the Cloudflare server endpoints using the same 4-second overlapping windows as the app.",
       ...(syntheticMode ? ["Synthetic TTS validates connectivity and basic recognition only; it does not validate movie-dialogue accuracy."] : []),
       "It does not run Android internal-audio capture or render the floating overlay.",
       "Missed-speech accuracy and translation quality require a trusted reference transcript and human review; latency alone cannot prove film-level quality."
@@ -149,6 +149,9 @@ try {
   ].join("\n");
   await writeFile("livesub-audio-test-report.md", md);
   console.log(md);
+  if (report.translated_segments === 0 || report.failed_segments === report.tested_segments) {
+    throw new Error("Audio pipeline produced no usable translations; failing the workflow instead of reporting a false success.");
+  }
 } finally {
   await rm(work, { recursive: true, force: true });
 }
