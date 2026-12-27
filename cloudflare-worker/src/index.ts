@@ -200,7 +200,12 @@ export default {
         translated_text: translated,
         model: TRANSLATION_MODEL,
         target_language: target,
-        context_used: Array.isArray(input.recent_context) && input.recent_context.length > 0,
+        // M2M100 accepts only text/source_lang/target_lang. Context and
+        // glossary are received by this Worker but are not consumed by the model.
+        context_received: Array.isArray(input.recent_context) && input.recent_context.length > 0,
+        context_supported_by_model: false,
+        glossary_received: !!input.glossary && Object.keys(input.glossary).length > 0,
+        glossary_supported_by_model: false,
       });
     } catch {
       return json({ detail: "Cloud translation is temporarily unavailable or its free daily AI quota is exhausted" }, 503);
