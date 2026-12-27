@@ -194,7 +194,18 @@ export default {
         }
         const source = asr.detected || code(input.source_language);
         if (!source || source === "auto" || source === "und") {
-          return json({ detail: "Whisper did not return a detected language. Select the source language manually in LiveSub for this session." }, 422);
+          // Android has ML Kit Language ID; return the transcript so the app can
+          // detect the language locally, then call this Worker's /translate route.
+          return json({
+            transcript: asr.transcript,
+            translated_text: "",
+            source_language: "und",
+            target_language: code(input.target_language),
+            asr_model: ASR_MODEL,
+            translation_model: TRANSLATION_MODEL,
+            needs_client_language_detection: true,
+            speech_detected: true,
+          });
         }
         const translated = await translateText(env, asr.transcript.slice(0, MAX_TEXT), source, code(input.target_language));
         return json({
