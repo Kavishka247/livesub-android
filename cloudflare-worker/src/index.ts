@@ -137,9 +137,26 @@ export default {
         };
         if (source && source !== "auto") options.language = source;
         if (context.length) options.initial_prompt = context.join(" ").slice(-400);
-        const result = await env.AI.run(ASR_MODEL, options) as { text?: string; vtt?: string; language?: string };
-        const recognized = (result?.text || "").trim();
-        const detectedLanguage = languageCode(result?.language) || source || "und";
+        // Workers AI documents transcription text inside transcription_info.
+        // Keep top-level fields as fallbacks for older response variants.
+        const result = await env.AI.run(ASR_MODEL, options) as {
+          text?: string;
+          vtt?: string;
+          language?: string;
+          transcription_info?: { text?: string; language?: string };
+          segments?: Array<{ text?: string }>;
+        };
+        const recognized = (
+          result?.transcription_info?.text ||
+          result?.text ||
+          result?.segments?.map((segment) => segment.text || "").join(" ") ||
+          ""
+        ).trim();
+        const detectedLanguage =
+          languageCode(result?.transcription_info?.language) ||
+          languageCode(result?.language) ||
+          source ||
+          "und";
         return json({
           recognized_text: recognized,
           speech_detected: recognized.length > 0,
