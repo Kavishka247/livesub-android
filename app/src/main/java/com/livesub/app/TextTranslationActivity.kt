@@ -445,14 +445,19 @@ class TextTranslationActivity : Activity() {
         status.text = "Detecting source language…"
         LanguageIdentification.getClient().identifyLanguage(value)
             .addOnSuccessListener { detected ->
-                val sourceTag = if (detected == "und") "en" else detected
-                val sourceCode = TranslateLanguage.fromLanguageTag(sourceTag)
+                // Never silently assume English when language identification is uncertain:
+                // that can produce confidently wrong translations for short messages.
+                if (detected == "und") {
+                    status.text = "Could not identify the source language. Add more text and try again."
+                    return@addOnSuccessListener
+                }
+                val sourceCode = TranslateLanguage.fromLanguageTag(detected)
                 if (sourceCode == null || sourceCode == targetCode) {
                     if (sourceCode == targetCode) {
                         output.text = value
                         status.text = "Text is already in the selected language."
                     } else {
-                        status.text = "Could not identify a supported source language. Please use English text or try again."
+                        status.text = "The detected source language is not supported by on-device translation."
                     }
                     return@addOnSuccessListener
                 }
