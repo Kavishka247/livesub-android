@@ -1,6 +1,7 @@
 package com.livesub.app
 
 import android.app.Activity
+import android.app.AlertDialog
 import android.graphics.Color
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
@@ -196,6 +197,13 @@ class TextTranslationActivity : Activity() {
         private var startX = 0f
         private var startY = 0f
         private var selecting = false
+
+        override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+            val desiredHeight = (420f * resources.displayMetrics.density).toInt()
+            val measuredWidth = MeasureSpec.getSize(widthMeasureSpec)
+            val measuredHeight = resolveSize(desiredHeight, heightMeasureSpec)
+            setMeasuredDimension(measuredWidth, measuredHeight)
+        }
 
         override fun onDraw(canvas: Canvas) {
             super.onDraw(canvas)
