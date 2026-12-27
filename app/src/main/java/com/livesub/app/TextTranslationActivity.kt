@@ -192,7 +192,16 @@ class TextTranslationActivity : Activity() {
             setTextIsSelectable(true)
         }
         panel.addView(header)
-        panel.addView(translatedText)
+        val textScroll = ScrollView(this).apply { addView(translatedText) }
+        panel.addView(textScroll, LinearLayout.LayoutParams(-1, 0, 1f))
+        val resizeHandle = TextView(this).apply {
+            text = "↘ Resize"
+            textSize = 12f
+            gravity = Gravity.END
+            setTextColor(Color.RED)
+            setPadding(8, 6, 4, 2)
+        }
+        panel.addView(resizeHandle)
         val type = if (Build.VERSION.SDK_INT >= 26) WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY else WindowManager.LayoutParams.TYPE_PHONE
         val params = WindowManager.LayoutParams(
             (resources.displayMetrics.widthPixels * 0.78f).toInt().coerceAtLeast(240),
@@ -239,7 +248,7 @@ class TextTranslationActivity : Activity() {
                         val distance = kotlin.math.sqrt(dx * dx + dy * dy)
                         val scale = (distance / initialDistance).coerceIn(0.65f, 1.8f)
                         params.width = (initialWidth * scale).toInt().coerceIn(220, resources.displayMetrics.widthPixels)
-                        params.height = WindowManager.LayoutParams.WRAP_CONTENT
+                        params.height = (initialHeight * scale).toInt().coerceIn(130, (resources.displayMetrics.heightPixels * 0.8f).toInt())
                         try { floatingManager?.updateViewLayout(view, params) } catch (_: Exception) {}
                     } else {
                         params.x = (startX + event.rawX - downX).toInt().coerceAtLeast(0)
@@ -254,6 +263,28 @@ class TextTranslationActivity : Activity() {
                 }
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                     initialDistance = 0f
+                    true
+                }
+                else -> true
+            }
+        }
+        var resizeStartX = 0f
+        var resizeStartY = 0f
+        var resizeStartWidth = params.width
+        var resizeStartHeight = 0
+        resizeHandle.setOnTouchListener { view, event ->
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    resizeStartX = event.rawX
+                    resizeStartY = event.rawY
+                    resizeStartWidth = params.width
+                    resizeStartHeight = panel.height
+                    true
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    params.width = (resizeStartWidth + event.rawX - resizeStartX).toInt().coerceIn(220, resources.displayMetrics.widthPixels)
+                    params.height = (resizeStartHeight + event.rawY - resizeStartY).toInt().coerceIn(130, (resources.displayMetrics.heightPixels * 0.8f).toInt())
+                    try { floatingManager?.updateViewLayout(panel, params) } catch (_: Exception) {}
                     true
                 }
                 else -> true
