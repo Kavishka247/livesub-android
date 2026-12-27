@@ -218,7 +218,7 @@ class TextTranslationActivity : Activity() {
                 return
             }
             var sample = 1
-            while (bounds.outWidth / sample > 2560 || bounds.outHeight / sample > 2560) sample *= 2
+            while (bounds.outWidth / sample > 1920 || bounds.outHeight / sample > 1920) sample *= 2
             val decodeOptions = BitmapFactory.Options().apply { inSampleSize = sample }
             val bitmap = contentResolver.openInputStream(uri)?.use {
                 BitmapFactory.decodeStream(it, null, decodeOptions)
@@ -270,7 +270,7 @@ class TextTranslationActivity : Activity() {
                     status.text = "Downloading " + languageName + " OCR pack (one-time)…"
                     val modelFile = withContext(Dispatchers.IO) {
                         // Keep OCR packs in persistent app storage; cacheDir can be cleared by Android.
-                        val modelDirectory = File(filesDir, "livesub_ocr_models").apply { mkdirs() }
+                        val modelDirectory = cacheDir
                         val destination = File(modelDirectory, languageCode + ".traineddata")
                         if (!destination.exists() || destination.length() < 10_000L) {
                             val temporary = File(modelDirectory, languageCode + ".traineddata.part")
@@ -311,7 +311,11 @@ class TextTranslationActivity : Activity() {
                         }
                         destination
                     }
-                    ocr.addLanguage(this@TextTranslationActivity, languageCode, modelFile)
+                    if (languageCode != "eng") {
+                        ocr.addLanguage(this@TextTranslationActivity, languageCode, modelFile)
+                    }
+                    // addLanguage copies into persistent filesDir/tesseract/tessdata storage.
+                    modelFile.delete()
                 }
                 status.text = "Reading selected area in " + languageName + "…"
                 ocr.initialize(this@TextTranslationActivity, languageCode)
