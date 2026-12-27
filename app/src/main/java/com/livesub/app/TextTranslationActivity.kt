@@ -2,6 +2,12 @@ package com.livesub.app
 
 import android.app.Activity
 import android.graphics.Color
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Canvas
+import android.graphics.Paint
+import android.graphics.RectF
+import android.view.View
 import android.graphics.PixelFormat
 import android.graphics.drawable.GradientDrawable
 import android.view.Gravity
@@ -126,22 +132,123 @@ class TextTranslationActivity : Activity() {
         super.onActivityResult(requestCode, resultCode, data)
         if (requestCode != REQUEST_PHOTO || resultCode != RESULT_OK) return
         val uri: Uri = data?.data ?: return
-        status.text = "Reading text from photo on this phone…"
         try {
-            val image = InputImage.fromFilePath(this, uri)
-            val recognizer = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
-            recognizer.process(image)
-                .addOnSuccessListener { result ->
-                    input.setText(result.text)
-                    status.text = if (result.text.isBlank()) "No readable text found in this photo." else "Photo text extracted. Choose a language and translate."
-                    recognizer.close()
-                }
-                .addOnFailureListener { error ->
-                    status.text = "Photo text extraction failed: " + (error.localizedMessage ?: "try another image")
-                    recognizer.close()
-                }
+            val bitmap = contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it) }
+            if (bitmap == null) {
+                status.text = "Could not open this photo."
+                return
+            }
+            showCropSelection(bitmap)
         } catch (error: Exception) {
             status.text = "Could not open this photo: " + (error.localizedMessage ?: "try again")
+        }
+    }
+
+
+    private fun showCropSelection(bitmap: Bitmap) {
+        val cropView = CropSelectionView(this, bitmap)
+        AlertDialog.Builder(this)
+            .setTitle("Select text area")
+            .setMessage("Drag across the part of the photo or screenshot you want LiveSub to read.")
+            .setView(cropView, 12, 8, 12, 8)
+            .setNegativeButton("Cancel", null)
+            .setPositiveButton("Read selected area", null)
+            .create().also { dialog ->
+                dialog.setOnShowListener {
+                    dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                        val cropped = cropView.getCroppedBitmap()
+                        if (cropped == null) {
+                            status.text = "Select a region first."
+                            return@setOnClickListener
+                        }
+                        dialog.dismiss()
+                        recognizeBitmap(cropped)
+                    }
+                }
+                dialog.show()
+            }
+    }
+
+    private fun recognizeBitmap(bitmap: Bitmap) {
+        status.text = "Reading selected area on this phone…"
+        val recognizer = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
+        recognizer.process(InputImage.fromBitmap(bitmap, 0))
+            .addOnSuccessListener { result ->
+                input.setText(result.text)
+                status.text = if (result.text.isBlank()) "No readable text found in that area." else "Selected text extracted. Choose a language and translate."
+                recognizer.close()
+            }
+            .addOnFailureListener { error ->
+                status.text = "Photo OCR failed: " + (error.localizedMessage ?: "try another image")
+                recognizer.close()
+            }
+    }
+
+    private class CropSelectionView(context: Context, private val bitmap: Bitmap) : View(context) {
+        private val imageRect = RectF()
+        private val selection = RectF()
+        private val imagePaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+        private val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.RED
+            style = Paint.Style.STROKE
+            strokeWidth = 4f
+        }
+        private var startX = 0f
+        private var startY = 0f
+        private var selecting = false
+
+        override fun onDraw(canvas: Canvas) {
+            super.onDraw(canvas)
+            if (bitmap.width == 0 || bitmap.height == 0) return
+            val scale = minOf(width.toFloat() / bitmap.width, height.toFloat() / bitmap.height)
+            val drawWidth = bitmap.width * scale
+            val drawHeight = bitmap.height * scale
+            val left = (width - drawWidth) / 2f
+            val top = (height - drawHeight) / 2f
+            imageRect.set(left, top, left + drawWidth, top + drawHeight)
+            canvas.drawBitmap(bitmap, null, imageRect, imagePaint)
+            if (!selection.isEmpty) canvas.drawRect(selection, borderPaint)
+        }
+
+        override fun onTouchEvent(event: MotionEvent): Boolean {
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    if (!imageRect.contains(event.x, event.y)) return false
+                    startX = event.x
+                    startY = event.y
+                    selection.set(startX, startY, startX, startY)
+                    selecting = true
+                    invalidate()
+                    return true
+                }
+                MotionEvent.ACTION_MOVE -> if (selecting) {
+                    selection.set(
+                        startX.coerceIn(imageRect.left, imageRect.right),
+                        startY.coerceIn(imageRect.top, imageRect.bottom),
+                        event.x.coerceIn(imageRect.left, imageRect.right),
+                        event.y.coerceIn(imageRect.top, imageRect.bottom)
+                    )
+                    selection.sort()
+                    invalidate()
+                    return true
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    selecting = false
+                    return true
+                }
+            }
+            return true
+        }
+
+        fun getCroppedBitmap(): Bitmap? {
+            if (imageRect.isEmpty || selection.width() < 8f || selection.height() < 8f) return null
+            val scaleX = bitmap.width / imageRect.width()
+            val scaleY = bitmap.height / imageRect.height()
+            val left = ((selection.left - imageRect.left) * scaleX).toInt().coerceIn(0, bitmap.width - 1)
+            val top = ((selection.top - imageRect.top) * scaleY).toInt().coerceIn(0, bitmap.height - 1)
+            val right = ((selection.right - imageRect.left) * scaleX).toInt().coerceIn(left + 1, bitmap.width)
+            val bottom = ((selection.bottom - imageRect.top) * scaleY).toInt().coerceIn(top + 1, bitmap.height)
+            return Bitmap.createBitmap(bitmap, left, top, right - left, bottom - top)
         }
     }
 
