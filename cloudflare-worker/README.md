@@ -1,35 +1,34 @@
-# LiveSub Cloudflare Worker — two-stage speech pipeline
+# LiveSub Cloudflare Worker — video/audio translation
 
-This Worker provides LiveSub's free-tier cloud inference path:
+This Worker provides LiveSub's video/audio translation path:
 
-1. **Speech recognition:** `@cf/openai/whisper-large-v3-turbo` transcribes each 16 kHz mono PCM playback chunk.
-2. **Language detection:** the Android app uses ML Kit Language ID on the recognized text when the source language is set to automatic.
-3. **Text translation:** `@cf/meta/m2m100-1.2b` translates the recognized text into the selected target language.
+1. **Speech recognition:** Cloudflare Workers AI Whisper transcribes each 16 kHz mono PCM playback chunk. The default model is `@cf/openai/whisper-large-v3-turbo`.
+2. **Language detection:** the Android app uses ML Kit Language ID on recognized text when source language is set to automatic.
+3. **Subtitle translation:** `@cf/zai-org/glm-4.7-flash` translates the recognized dialogue into the selected target language.
 
 The Worker wraps raw PCM in a WAV container before calling Whisper. Audio is sent only for the active subtitle session; this Worker does not intentionally store audio.
 
 ## ASR model comparison
 
-The default remains `@cf/openai/whisper-large-v3-turbo`. To run a controlled comparison with the full Whisper model, add this non-secret Worker variable in Cloudflare:
+The default remains `@cf/openai/whisper-large-v3-turbo`. For a controlled comparison, add this non-secret Worker variable in Cloudflare:
 
 - `LIVESUB_ASR_MODEL=@cf/openai/whisper`
 
-Remove the variable or set any other value to return to the default Turbo model. The authenticated `/health` response reports the active ASR model. Compare both models with the same audio clips and language conditions before changing the default. Full Whisper may be slower; this switch does not guarantee better results or zero-cost unlimited use.
+Remove the variable or set any other value to return to Turbo. The authenticated `/health` response reports the active ASR model. Compare both models using the same real audio, language and target-language settings before changing the default. The full Whisper model is a comparison candidate, not a guaranteed accuracy improvement; it may have different latency and output characteristics.
 
 ## API
 
-- `GET /health` — authenticated readiness check; reports both model IDs.
+- `GET /health` — authenticated readiness check; reports the active ASR and translation model IDs.
 - `POST /transcribe` — authenticated. Accepts `audio_base64` (raw 16 kHz mono PCM), optional `source_language`, and `recent_context`. Returns `recognized_text`.
 - `POST /translate` — authenticated. Accepts `text`, detected `source_language`, `target_language`, and `recent_context`. Returns `translated_text`.
 
-## Limits and quality
+## Free-tier limits and quality
 
-- Workers AI Free has a daily inference allowance (currently 10,000 Neurons/day); it is not unlimited. When exhausted, inference requests can fail until the daily reset. Check current provider limits and pricing before public release.
-- Whisper is a batch ASR model, not a true continuous WebSocket streaming recognizer. Current Android capture sends short chunks, so there can still be a few seconds of delay and chunk-boundary errors.
-- M2M100 is a multilingual translation model, not a dialogue-aware LLM or human subtitle editor. It does not guarantee film-level translation, preserve every idiom, or support every possible language pair equally.
-- Context is supplied as a Whisper recognition hint. The current M2M100 adapter does not yet perform context-aware subtitle rewriting.
-- Validate every intended source/target language pair, accents, fast dialogue, names, music, overlapping speakers, timing and omissions before claiming production quality.
-- Free-tier quota and model availability can change. Do not promise unlimited service or use this prototype as a guaranteed public multi-user backend.
+- Cloudflare Workers AI currently provides a daily free Neuron allocation. It is limited, shared across model calls, and can be exhausted; this is not unlimited free inference. Check the live Cloudflare pricing page before public release.
+- Whisper is a batch ASR model, not a true continuous WebSocket streaming recognizer. Short audio chunks can still introduce delay, omissions and boundary errors.
+- GLM-4.7-Flash is the current subtitle translation model in this Worker. Context and glossary support must be verified against the deployed implementation; do not assume that model prompts guarantee cinematic translation quality.
+- Validate every intended source/target language pair, accents, fast dialogue, names, music, overlapping speakers, timing and omissions against trusted reference transcripts and human review before claiming film-level quality.
+- Free-tier quota, pricing and model availability can change. Do not promise unlimited service or guaranteed public multi-user capacity.
 
 ## Secrets
 
@@ -45,6 +44,7 @@ The Worker name is `livesub-translation`; the current default app URL is:
 
 ## Official references
 
-- Whisper model: https://developers.cloudflare.com/workers-ai/models/whisper-large-v3-turbo/
-- M2M100 model: https://developers.cloudflare.com/workers-ai/models/m2m100-1.2b/
+- Whisper: https://developers.cloudflare.com/workers-ai/models/whisper/
+- Whisper large-v3-turbo: https://developers.cloudflare.com/workers-ai/models/whisper-large-v3-turbo/
+- GLM-4.7-Flash: https://developers.cloudflare.com/workers-ai/models/glm-4.7-flash/
 - Workers AI pricing: https://developers.cloudflare.com/workers-ai/platform/pricing/
