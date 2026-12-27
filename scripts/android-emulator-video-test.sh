@@ -39,7 +39,7 @@ except Exception:
 needle=sys.argv[2].lower()
 for node in root.iter("node"):
     label=(node.attrib.get("text","")+" "+node.attrib.get("content-desc","")).lower()
-    if needle in label and node.attrib.get("clickable")=="true":
+    if needle in label:
         m=re.fullmatch(r"\[(\d+),(\d+)\]\[(\d+),(\d+)\]",node.attrib.get("bounds",""))
         if m:
             a,b,c,d=map(int,m.groups())
