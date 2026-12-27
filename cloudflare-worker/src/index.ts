@@ -1,6 +1,8 @@
 export interface Env {
   AI: Ai;
   LIVESUB_API_KEY: string;
+  // Optional model selector for controlled ASR evaluation.
+  LIVESUB_ASR_MODEL?: string;
 }
 
 type TranslateRequest = {
@@ -18,7 +20,14 @@ type TranscribeRequest = {
 };
 
 const TRANSLATION_MODEL = "@cf/zai-org/glm-4.7-flash";
-const ASR_MODEL = "@cf/openai/whisper-large-v3-turbo";
+const DEFAULT_ASR_MODEL = "@cf/openai/whisper-large-v3-turbo";
+
+function selectedAsrModel(env: Env): string {
+  // Full Whisper is the comparison candidate; Turbo remains the safe default.
+  return env.LIVESUB_ASR_MODEL === "@cf/openai/whisper"
+    ? "@cf/openai/whisper"
+    : DEFAULT_ASR_MODEL;
+}
 const MAX_TEXT = 1200;
 const MAX_AUDIO_BASE64 = 1_250_000;
 
@@ -93,7 +102,7 @@ export default {
         status: "ok",
         ready: true,
         client_key_valid: true,
-        asr_model: ASR_MODEL,
+        asr_model: selectedAsrModel(env),
         translation_model: TRANSLATION_MODEL,
         device: "cloudflare-workers-ai",
         translation_mode: "two_stage_whisper_then_context_aware_glm",
@@ -139,7 +148,7 @@ export default {
         if (context.length) options.initial_prompt = context.join(" ").slice(-400);
         // Workers AI documents transcription text inside transcription_info.
         // Keep top-level fields as fallbacks for older response variants.
-        const result = await env.AI.run(ASR_MODEL, options) as {
+        const result = await env.AI.run(selectedAsrModel(env), options) as {
           text?: string;
           vtt?: string;
           language?: string;
@@ -161,7 +170,7 @@ export default {
           recognized_text: recognized,
           speech_detected: recognized.length > 0,
           source_language: detectedLanguage,
-          model: ASR_MODEL,
+          model: selectedAsrModel(env),
           segments_vtt: result?.vtt || "",
         });
       } catch {
