@@ -8,6 +8,14 @@ This Worker provides LiveSub's free-tier cloud inference path:
 
 The Worker wraps raw PCM in a WAV container before calling Whisper. Audio is sent only for the active subtitle session; this Worker does not intentionally store audio.
 
+## ASR model comparison
+
+The default remains `@cf/openai/whisper-large-v3-turbo`. To run a controlled comparison with the full Whisper model, add this non-secret Worker variable in Cloudflare:
+
+- `LIVESUB_ASR_MODEL=@cf/openai/whisper`
+
+Remove the variable or set any other value to return to the default Turbo model. The authenticated `/health` response reports the active ASR model. Compare both models with the same audio clips and language conditions before changing the default. Full Whisper may be slower; this switch does not guarantee better results or zero-cost unlimited use.
+
 ## API
 
 - `GET /health` — authenticated readiness check; reports both model IDs.
