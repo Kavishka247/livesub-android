@@ -6,26 +6,47 @@ use Colab, Kaggle, or a Hugging Face hosted inference API; model files are
 downloaded into the Modal container from the public model repository on first
 startup.
 
-## Required setup
+## Phone-friendly deployment through GitHub Actions
 
-1. Create a Modal Secret named `livesub-api-key` with one environment variable:
-   `LIVESUB_API_KEY`. Use the same private value as the Vercel Preview
-   `LIVESUB_API_KEY`. Never commit or paste the secret into chat.
-2. From a trusted computer with the Modal CLI authenticated, run:
-   `modal deploy backend/modal_app.py`
-3. Copy the deployed HTTPS URL and set Vercel **Preview only**:
-   `LIVESUB_TRANSLATION_SERVER_URL=<Modal URL>`
-   Keep `LIVESUB_API_KEY` identical in both services, then redeploy Preview.
-4. Verify authenticated `GET /health` returns `ready: true`, then test
-   `POST /translate` and `POST /audio-translate`.
+A manual workflow is included at
+`.github/workflows/deploy-livesub-modal.yml` on branch
+`madlad-colab-integration`. It deploys the server without needing a PC.
+
+Before running it, an adult account owner must review Modal's current billing
+terms and confirm that any GPU usage is acceptable. The workflow starts an L4
+GPU deployment; it is not guaranteed to stay within any free credit.
+
+In the GitHub repository, open **Settings → Secrets and variables → Actions**
+and add these three repository secrets:
+
+- `MODAL_TOKEN_ID`: a Modal programmatic token ID.
+- `MODAL_TOKEN_SECRET`: the matching Modal programmatic token secret.
+- `LIVESUB_API_KEY`: a long, random private key used by LiveSub and the server.
+
+Do not paste any of these values into a chat, issue, commit, or screenshot.
+After the secrets are added, open **Actions → Deploy LiveSub to Modal →
+Run workflow**, select `madlad-colab-integration`, and run it. The job installs
+the Modal CLI, creates/overwrites the Modal Secret named `livesub-api-key`,
+then deploys `backend/modal_app.py`.
+
+When the workflow succeeds, its log shows the deployed Modal web URL. Set the
+Vercel **Preview only** environment variables:
+
+`LIVESUB_TRANSLATION_SERVER_URL=<Modal URL>`
+
+`LIVESUB_API_KEY=<the same private key stored as the GitHub secret>`
+
+Then redeploy the Vercel Preview deployment. Do not change Production settings.
+Verify authenticated `GET /health` returns `ready: true`, then test
+`POST /translate` and `POST /audio-translate`.
 
 ## Cost and limitations
 
 - The app requests one NVIDIA L4 GPU and scales down after 300 seconds idle.
 - A cold start downloads several GB of model files and loads MADLAD into GPU
   memory. First request can be slow.
-- Modal compute is billable. Free credits are not a guarantee of zero charges;
-  do not deploy or invoke the GPU until an adult account owner has reviewed
+- Modal compute is billable. Free credits are not a guarantee of zero charges.
+  Do not deploy or invoke the GPU until an adult account owner has reviewed
   billing and usage limits.
 - This file is prepared but has **not** been deployed or run against Modal.
 - Translation quality, Sinhala/Tamil quality, real-time latency, and continuous
