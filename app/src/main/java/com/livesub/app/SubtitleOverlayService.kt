@@ -117,6 +117,9 @@ class SubtitleOverlayService : Service() {
                 lastPhrase = ""
                 lastStreamingPartialText = ""
                 lastStreamingTranslationAt = 0L
+                streamingDetectedSource = ""
+                streamingLanguageDetectionPending = false
+                lastStreamingLanguageCheckAt = 0L
                 stopPlaybackCapture()
                 beginPlaybackCapture(intent)
             }
@@ -389,6 +392,7 @@ class SubtitleOverlayService : Service() {
                         throw IllegalStateException("Android did not start playback audio capture")
                 } catch (startError: Exception) {
                     liveAsr?.close()
+                    multilingualAsr?.close()
                     playbackCaptureActive = false
                     try { record.release() } catch (_: Exception) {}
                     if (playbackRecord === record) playbackRecord = null
