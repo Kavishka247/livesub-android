@@ -324,23 +324,35 @@ class SubtitleOverlayService : Service() {
             playbackRecord = record
             playbackMicRecord = null
 
-            record.startRecording()
-            if (record.recordingState != AudioRecord.RECORDSTATE_RECORDING)
-                throw IllegalStateException("Android did not start playback audio capture")
+            val streamingEnglish = sourceLocale.substringBefore("-").equals("en", ignoreCase = true)
             playbackCaptureActive = true
             val sessionId = ++playbackSessionId
             val preferences = getSharedPreferences("livesub_settings", MODE_PRIVATE)
             val endpoint = preferences.getString("translation_endpoint", "").orEmpty().trim().let { saved -> if (saved.isBlank() || saved.contains("livesub-translation.vercel.app") || saved.contains("livesub-translation.kavishkaakalanka274.workers.dev")) BuildConfig.LIVESUB_API_URL else saved }
             val apiKey = preferences.getString("translation_api_key", "").orEmpty()
-            if (endpoint.isBlank() || apiKey.isBlank())
+            if (!streamingEnglish && (endpoint.isBlank() || apiKey.isBlank()))
                 throw IllegalStateException("Connect the LiveSub server and save its API key first.")
 
-            // Wake the audio API while capture begins, so the first real chunk
-            // is less likely to pay a serverless cold-start penalty.
-            AudioChunkTranslationClient.warmup(endpoint, apiKey)
+            // The existing Whisper chunk path remains the multilingual fallback.
+            if (!streamingEnglish) AudioChunkTranslationClient.warmup(endpoint, apiKey)
 
             playbackThread = Thread({
                 val readBuffer = ByteArray(4096)
+                var liveAsr: StreamingEnglishAsr? = if (streamingEnglish) StreamingEnglishAsr(this) else null
+                if (liveAsr != null) {
+                    mainHandler.post { showText("Preparing on-device English streaming model…") }
+                    try {
+                        liveAsr!!.prepare()
+                    } catch (modelError: Exception) {
+                        Log.w("LiveSubStreaming", "Streaming model unavailable; using Whisper fallback", modelError)
+                        liveAsr?.close()
+                        liveAsr = null
+                        mainHandler.post { showText("Streaming model unavailable. Using standard audio recognition…") }
+                    }
+                }
+                record.startRecording()
+                if (record.recordingState != AudioRecord.RECORDSTATE_RECORDING)
+                    throw IllegalStateException("Android did not start playback audio capture")
                 // Whisper needs enough speech context; 1.8-second windows produced
                 // badly garbled transcripts in the real-audio evaluation.
                 // Use 4-second windows with 0.5-second overlap to retain boundary words.
@@ -353,6 +365,12 @@ class SubtitleOverlayService : Service() {
                         val count = record.read(readBuffer, 0, readBuffer.size, AudioRecord.READ_BLOCKING)
                         if (count > 0) {
                             val usable = count and -2
+                            val engine = liveAsr
+                            if (engine != null) {
+                                engine.accept(readBuffer, usable) { update ->
+                                    handleStreamingEnglishUpdate(update.text, update.isFinal)
+                                }
+                            } else {
                             var offset = 0
                             while (offset < usable) {
                                 val copy = minOf(chunkSize - filled, usable - offset)
@@ -367,6 +385,7 @@ class SubtitleOverlayService : Service() {
                                     filled = overlapBytes
                                 }
                             }
+                            }
                         } else if (count < 0) {
                             throw IllegalStateException("Playback audio read failed: $count")
                         }
@@ -377,9 +396,10 @@ class SubtitleOverlayService : Service() {
                 } finally {
                     // Send the final partial window when it contains at least 0.5 s
                     // of speech audio; otherwise the end of every session is lost.
-                    if (filled >= SAMPLE_RATE && sessionId == playbackSessionId) {
+                    if (liveAsr == null && filled >= SAMPLE_RATE && sessionId == playbackSessionId) {
                         submitAudioChunk(chunk.copyOf(filled), endpoint, apiKey, sessionId)
                     }
+                    liveAsr?.close()
                     playbackCaptureActive = false
                     try { record.stop() } catch (_: Exception) {}
                     try { record.release() } catch (_: Exception) {}
@@ -391,6 +411,24 @@ class SubtitleOverlayService : Service() {
             showText("Could not start internal audio: ${e.message ?: "unsupported device"}")
             stopPlaybackCapture()
             stopSelf()
+        }
+    }
+
+    @Volatile private var lastStreamingPartialText = ""
+    @Volatile private var lastStreamingTranslationAt = 0L
+
+    private fun handleStreamingEnglishUpdate(transcript: String, isFinal: Boolean) {
+        val cleaned = transcript.trim()
+        if (cleaned.isBlank() || cleaned == lastStreamingPartialText && !isFinal) return
+        val now = System.currentTimeMillis()
+        if (!isFinal && now - lastStreamingTranslationAt < 650L) return
+        lastStreamingPartialText = cleaned
+        lastStreamingTranslationAt = now
+        // Re-translate the growing hypothesis with phrase context; do not translate isolated tokens.
+        translateRecognizedPhrase(cleaned, "en")
+        if (isFinal) {
+            Log.i("LiveSubStreaming", "Final English segment: ${cleaned.take(180)}")
+            lastStreamingPartialText = ""
         }
     }
 
