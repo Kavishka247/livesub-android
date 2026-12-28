@@ -421,7 +421,7 @@ class SubtitleOverlayService : Service() {
                     Log.i("LiveSubTest", "Translated subtitle source=${subtitleResult.sourceLanguage} transcript=${sourceText.take(220)} translation=${translated.take(300)}")
                     mainHandler.post {
                         if (sessionId == playbackSessionId) {
-                            showText(SubtitleContextMemory.formatForOverlay(translated))
+                            showText(SubtitleContextMemory.formatForOverlay(contextMemory.recentSubtitleOverlay(translated)))
                         }
                     }
                 }
