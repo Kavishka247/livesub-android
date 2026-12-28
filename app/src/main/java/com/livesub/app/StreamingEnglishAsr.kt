@@ -25,7 +25,7 @@ class StreamingMultilingualAsr(context: Context, sourceLanguage: String) {
 
         private val supportedLanguages = setOf(
             "en", "es", "fr", "it", "pt", "nl", "de", "tr", "ru", "ar",
-            "hi", "ja", "ko", "vi", "uk", "pl", "sv", "cs", "nb", "da",
+            "hi", "ja", "ko", "vi", "uk", "pl", "sv", "cs", "nb", "no", "da",
             "bg", "fi", "hr", "sk", "zh", "hu", "ro", "et"
         )
 
