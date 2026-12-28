@@ -115,6 +115,8 @@ class SubtitleOverlayService : Service() {
                 targetLocale = intent.getStringExtra(EXTRA_TARGET) ?: "si-LK"
                 allowOnlineTranslation = intent.getBooleanExtra(EXTRA_ALLOW_ONLINE_TRANSLATION, false)
                 lastPhrase = ""
+                lastStreamingPartialText = ""
+                lastStreamingTranslationAt = 0L
                 stopPlaybackCapture()
                 beginPlaybackCapture(intent)
             }
@@ -350,6 +352,11 @@ class SubtitleOverlayService : Service() {
                         mainHandler.post { showText("Streaming model unavailable. Using standard audio recognition…") }
                     }
                 }
+                if (!playbackCaptureActive || sessionId != playbackSessionId) {
+                    liveAsr?.close()
+                    try { record.release() } catch (_: Exception) {}
+                    return@Thread
+                }
                 try {
                     record.startRecording()
                     if (record.recordingState != AudioRecord.RECORDSTATE_RECORDING)
@@ -358,6 +365,7 @@ class SubtitleOverlayService : Service() {
                     liveAsr?.close()
                     playbackCaptureActive = false
                     try { record.release() } catch (_: Exception) {}
+                    if (playbackRecord === record) playbackRecord = null
                     mainHandler.post { showText("Could not start audio capture: ${startError.message ?: "unknown error"}") }
                     return@Thread
                 }
