@@ -327,33 +327,59 @@ class SubtitleOverlayService : Service() {
             playbackMicRecord = null
 
             val streamingEnglish = sourceLocale.substringBefore("-").equals("en", ignoreCase = true)
+            val streamingMultilingual = !streamingEnglish && StreamingMultilingualAsr.supports(sourceLocale)
+            val hasStreamingAsr = streamingEnglish || streamingMultilingual
             playbackCaptureActive = true
             val sessionId = ++playbackSessionId
             val preferences = getSharedPreferences("livesub_settings", MODE_PRIVATE)
             val endpoint = preferences.getString("translation_endpoint", "").orEmpty().trim().let { saved -> if (saved.isBlank() || saved.contains("livesub-translation.vercel.app") || saved.contains("livesub-translation.kavishkaakalanka274.workers.dev")) BuildConfig.LIVESUB_API_URL else saved }
             val apiKey = preferences.getString("translation_api_key", "").orEmpty()
-            if (!streamingEnglish && (endpoint.isBlank() || apiKey.isBlank()))
-                throw IllegalStateException("Connect the LiveSub server and save its API key first.")
+            if (!hasStreamingAsr && (endpoint.isBlank() || apiKey.isBlank()))
+                throw IllegalStateException("This language needs a configured LiveSub server for standard audio recognition.")
 
-            // The existing Whisper chunk path remains the multilingual fallback.
-            if (!streamingEnglish) AudioChunkTranslationClient.warmup(endpoint, apiKey)
+            // Keep the existing Whisper chunk path only for languages without a supported local streaming model.
+            if (!hasStreamingAsr) AudioChunkTranslationClient.warmup(endpoint, apiKey)
 
             playbackThread = Thread({
                 val readBuffer = ByteArray(4096)
                 var liveAsr: StreamingEnglishAsr? = if (streamingEnglish) StreamingEnglishAsr(this) else null
+                var multilingualAsr: StreamingMultilingualAsr? =
+                    if (streamingMultilingual) StreamingMultilingualAsr(this, sourceLocale) else null
                 if (liveAsr != null) {
                     mainHandler.post { showText("Preparing on-device English streaming model…") }
                     try {
                         liveAsr!!.prepare()
                     } catch (modelError: Exception) {
-                        Log.w("LiveSubStreaming", "Streaming model unavailable; using Whisper fallback", modelError)
+                        Log.w("LiveSubStreaming", "English streaming model unavailable", modelError)
                         liveAsr?.close()
                         liveAsr = null
-                        mainHandler.post { showText("Streaming model unavailable. Using standard audio recognition…") }
                     }
+                }
+                if (multilingualAsr != null) {
+                    mainHandler.post { showText("Downloading multilingual streaming model (about 682 MB, one time). Wi-Fi recommended…") }
+                    try {
+                        multilingualAsr!!.prepare { status ->
+                            mainHandler.post { showText(status) }
+                        }
+                    } catch (modelError: Exception) {
+                        Log.w("LiveSubStreaming", "Multilingual streaming model unavailable", modelError)
+                        multilingualAsr?.close()
+                        multilingualAsr = null
+                        mainHandler.post {
+                            showText("Multilingual streaming model could not load. Check storage and internet.")
+                        }
+                    }
+                }
+                if (liveAsr == null && multilingualAsr == null && (endpoint.isBlank() || apiKey.isBlank())) {
+                    playbackCaptureActive = false
+                    try { record.release() } catch (_: Exception) {}
+                    if (playbackRecord === record) playbackRecord = null
+                    mainHandler.post { showText("Streaming ASR could not start. Check model download and free storage.") }
+                    return@Thread
                 }
                 if (!playbackCaptureActive || sessionId != playbackSessionId) {
                     liveAsr?.close()
+                    multilingualAsr?.close()
                     try { record.release() } catch (_: Exception) {}
                     return@Thread
                 }
@@ -382,9 +408,14 @@ class SubtitleOverlayService : Service() {
                         if (count > 0) {
                             val usable = count and -2
                             val engine = liveAsr
+                            val multiEngine = multilingualAsr
                             if (engine != null) {
                                 engine.accept(readBuffer, usable) { update ->
                                     handleStreamingEnglishUpdate(update.text, update.isFinal)
+                                }
+                            } else if (multiEngine != null) {
+                                multiEngine.accept(readBuffer, usable) { update ->
+                                    handleStreamingMultilingualUpdate(update.text, update.isFinal)
                                 }
                             } else {
                             var offset = 0
@@ -412,10 +443,11 @@ class SubtitleOverlayService : Service() {
                 } finally {
                     // Send the final partial window when it contains at least 0.5 s
                     // of speech audio; otherwise the end of every session is lost.
-                    if (liveAsr == null && filled >= SAMPLE_RATE && sessionId == playbackSessionId) {
+                    if (liveAsr == null && multilingualAsr == null && filled >= SAMPLE_RATE && sessionId == playbackSessionId) {
                         submitAudioChunk(chunk.copyOf(filled), endpoint, apiKey, sessionId)
                     }
                     liveAsr?.close()
+                    multilingualAsr?.close()
                     playbackCaptureActive = false
                     try { record.stop() } catch (_: Exception) {}
                     try { record.release() } catch (_: Exception) {}
@@ -432,6 +464,9 @@ class SubtitleOverlayService : Service() {
 
     @Volatile private var lastStreamingPartialText = ""
     @Volatile private var lastStreamingTranslationAt = 0L
+    @Volatile private var streamingDetectedSource = ""
+    @Volatile private var streamingLanguageDetectionPending = false
+    @Volatile private var lastStreamingLanguageCheckAt = 0L
 
     private fun handleStreamingEnglishUpdate(transcript: String, isFinal: Boolean) {
         val cleaned = transcript.trim()
@@ -444,6 +479,56 @@ class SubtitleOverlayService : Service() {
         translateRecognizedPhrase(cleaned, "en")
         if (isFinal) {
             Log.i("LiveSubStreaming", "Final English segment: ${cleaned.take(180)}")
+            lastStreamingPartialText = ""
+        }
+    }
+
+    private fun handleStreamingMultilingualUpdate(transcript: String, isFinal: Boolean) {
+        val cleaned = transcript.trim()
+        if (cleaned.isBlank() || (cleaned == lastStreamingPartialText && !isFinal)) return
+        val now = System.currentTimeMillis()
+        if (!isFinal && now - lastStreamingTranslationAt < 650L) return
+        lastStreamingPartialText = cleaned
+        lastStreamingTranslationAt = now
+
+        if (!autoDetectSource) {
+            translateRecognizedPhrase(cleaned, sourceLocale)
+        } else {
+            val scriptLanguage = detectIndicScriptLanguage(cleaned)
+            if (scriptLanguage != null) {
+                streamingDetectedSource = scriptLanguage
+                sourceLocale = scriptLanguage
+                speechLanguageDetected = true
+                translateRecognizedPhrase(cleaned, scriptLanguage)
+            } else if (streamingDetectedSource.isNotBlank()) {
+                translateRecognizedPhrase(cleaned, streamingDetectedSource)
+            } else if (cleaned.length >= 12 && !streamingLanguageDetectionPending &&
+                now - lastStreamingLanguageCheckAt >= 1200L) {
+                streamingLanguageDetectionPending = true
+                lastStreamingLanguageCheckAt = now
+                val candidate = cleaned
+                try {
+                    if (languageIdentifier == null) languageIdentifier = LanguageIdentification.getClient()
+                    languageIdentifier?.identifyLanguage(candidate)
+                        ?.addOnSuccessListener { detected ->
+                            streamingLanguageDetectionPending = false
+                            if (!detected.isNullOrBlank() && detected != "und") {
+                                streamingDetectedSource = detected
+                                sourceLocale = detected
+                                speechLanguageDetected = true
+                                val latest = lastStreamingPartialText.ifBlank { candidate }
+                                translateRecognizedPhrase(latest, detected)
+                            }
+                        }
+                        ?.addOnFailureListener { streamingLanguageDetectionPending = false }
+                } catch (_: Exception) {
+                    streamingLanguageDetectionPending = false
+                }
+            }
+        }
+
+        if (isFinal) {
+            Log.i("LiveSubStreaming", "Final multilingual segment: ${cleaned.take(180)}")
             lastStreamingPartialText = ""
         }
     }
