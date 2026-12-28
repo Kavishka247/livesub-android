@@ -329,9 +329,7 @@ class SubtitleOverlayService : Service() {
             playbackRecord = record
             playbackMicRecord = null
 
-            val streamingEnglish = sourceLocale.substringBefore("-").equals("en", ignoreCase = true)
-            val streamingMultilingual = !streamingEnglish && StreamingMultilingualAsr.supports(sourceLocale)
-            val hasStreamingAsr = streamingEnglish || streamingMultilingual
+            val hasStreamingAsr = StreamingMultilingualAsr.supports(sourceLocale)
             playbackCaptureActive = true
             val sessionId = ++playbackSessionId
             val preferences = getSharedPreferences("livesub_settings", MODE_PRIVATE)
@@ -345,19 +343,8 @@ class SubtitleOverlayService : Service() {
 
             playbackThread = Thread({
                 val readBuffer = ByteArray(4096)
-                var liveAsr: StreamingEnglishAsr? = if (streamingEnglish) StreamingEnglishAsr(this) else null
                 var multilingualAsr: StreamingMultilingualAsr? =
-                    if (streamingMultilingual) StreamingMultilingualAsr(this, sourceLocale) else null
-                if (liveAsr != null) {
-                    mainHandler.post { showText("Preparing on-device English streaming model…") }
-                    try {
-                        liveAsr!!.prepare()
-                    } catch (modelError: Exception) {
-                        Log.w("LiveSubStreaming", "English streaming model unavailable", modelError)
-                        liveAsr?.close()
-                        liveAsr = null
-                    }
-                }
+                    if (hasStreamingAsr) StreamingMultilingualAsr(this, sourceLocale) else null
                 if (multilingualAsr != null) {
                     mainHandler.post { showText("Downloading multilingual streaming model (about 682 MB, one time). Wi-Fi recommended…") }
                     try {
@@ -373,7 +360,7 @@ class SubtitleOverlayService : Service() {
                         }
                     }
                 }
-                if (liveAsr == null && multilingualAsr == null && (endpoint.isBlank() || apiKey.isBlank())) {
+                if (multilingualAsr == null && (endpoint.isBlank() || apiKey.isBlank())) {
                     playbackCaptureActive = false
                     try { record.release() } catch (_: Exception) {}
                     if (playbackRecord === record) playbackRecord = null
@@ -381,7 +368,6 @@ class SubtitleOverlayService : Service() {
                     return@Thread
                 }
                 if (!playbackCaptureActive || sessionId != playbackSessionId) {
-                    liveAsr?.close()
                     multilingualAsr?.close()
                     try { record.release() } catch (_: Exception) {}
                     return@Thread
@@ -391,7 +377,6 @@ class SubtitleOverlayService : Service() {
                     if (record.recordingState != AudioRecord.RECORDSTATE_RECORDING)
                         throw IllegalStateException("Android did not start playback audio capture")
                 } catch (startError: Exception) {
-                    liveAsr?.close()
                     multilingualAsr?.close()
                     playbackCaptureActive = false
                     try { record.release() } catch (_: Exception) {}
@@ -411,13 +396,8 @@ class SubtitleOverlayService : Service() {
                         val count = record.read(readBuffer, 0, readBuffer.size, AudioRecord.READ_BLOCKING)
                         if (count > 0) {
                             val usable = count and -2
-                            val engine = liveAsr
                             val multiEngine = multilingualAsr
-                            if (engine != null) {
-                                engine.accept(readBuffer, usable) { update ->
-                                    handleStreamingEnglishUpdate(update.text, update.isFinal)
-                                }
-                            } else if (multiEngine != null) {
+                            if (multiEngine != null) {
                                 multiEngine.accept(readBuffer, usable) { update ->
                                     handleStreamingMultilingualUpdate(update.text, update.isFinal)
                                 }
@@ -447,10 +427,9 @@ class SubtitleOverlayService : Service() {
                 } finally {
                     // Send the final partial window when it contains at least 0.5 s
                     // of speech audio; otherwise the end of every session is lost.
-                    if (liveAsr == null && multilingualAsr == null && filled >= SAMPLE_RATE && sessionId == playbackSessionId) {
+                    if (multilingualAsr == null && filled >= SAMPLE_RATE && sessionId == playbackSessionId) {
                         submitAudioChunk(chunk.copyOf(filled), endpoint, apiKey, sessionId)
                     }
-                    liveAsr?.close()
                     multilingualAsr?.close()
                     playbackCaptureActive = false
                     try { record.stop() } catch (_: Exception) {}
