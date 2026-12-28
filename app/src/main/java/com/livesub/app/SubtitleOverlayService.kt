@@ -350,9 +350,17 @@ class SubtitleOverlayService : Service() {
                         mainHandler.post { showText("Streaming model unavailable. Using standard audio recognition…") }
                     }
                 }
-                record.startRecording()
-                if (record.recordingState != AudioRecord.RECORDSTATE_RECORDING)
-                    throw IllegalStateException("Android did not start playback audio capture")
+                try {
+                    record.startRecording()
+                    if (record.recordingState != AudioRecord.RECORDSTATE_RECORDING)
+                        throw IllegalStateException("Android did not start playback audio capture")
+                } catch (startError: Exception) {
+                    liveAsr?.close()
+                    playbackCaptureActive = false
+                    try { record.release() } catch (_: Exception) {}
+                    mainHandler.post { showText("Could not start audio capture: ${startError.message ?: "unknown error"}") }
+                    return@Thread
+                }
                 // Whisper needs enough speech context; 1.8-second windows produced
                 // badly garbled transcripts in the real-audio evaluation.
                 // Use 4-second windows with 0.5-second overlap to retain boundary words.
