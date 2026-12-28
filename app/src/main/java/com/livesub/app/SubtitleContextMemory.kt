@@ -60,6 +60,15 @@ class SubtitleContextMemory(
         return result.asReversed()
     }
 
+    /** Keep the previous completed subtitle visible above the newest completed line. */
+    @Synchronized
+    fun recentSubtitleOverlay(current: String, maxLines: Int = 2): String {
+        val lines = turns.map { it.translated }.filter { it.isNotBlank() }
+            .takeLast((maxLines - 1).coerceAtLeast(0)).toMutableList()
+        if (current.isNotBlank()) lines.add(current.trim())
+        return lines.joinToString("\n")
+    }
+
     @Synchronized
     fun clear() = turns.clear()
 
