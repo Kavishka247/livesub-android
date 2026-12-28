@@ -19,8 +19,28 @@ data class AudioSubtitleResult(
     val sourceLanguage: String
 )
 
-/** Cloudflare Workers AI two-stage pipeline: Whisper transcription, then M2M100 translation. */
+/** Two-stage live subtitle pipeline: Whisper speech recognition followed by contextual film-dialogue translation. */
 object AudioChunkTranslationClient {
+    /** Remove only a confirmed repeated leading phrase caused by overlapping capture windows. */
+    private fun removeLeadingOverlap(transcript: String, recentContext: List<String>): String {
+        val current = transcript.trim()
+        val last = recentContext.lastOrNull() ?: return current
+        val previous = Regex("(?im)^Source:\\s*([^\\n]+)").find(last)?.groupValues?.getOrNull(1).orEmpty()
+        if (previous.isBlank()) return current
+        val tokenRegex = Regex("[\\p{L}\\p{N}]+(?:['’][\\p{L}]+)?")
+        val previousTokens = tokenRegex.findAll(previous).toList()
+        val currentTokens = tokenRegex.findAll(current).toList()
+        val max = minOf(14, previousTokens.size, currentTokens.size)
+        var overlap = 0
+        for (size in max downTo 3) {
+            val a = previousTokens.takeLast(size).map { it.value.lowercase() }
+            val b = currentTokens.take(size).map { it.value.lowercase() }
+            if (a == b) { overlap = size; break }
+        }
+        if (overlap == 0) return current
+        val end = currentTokens[overlap - 1].range.last + 1
+        return current.substring(end).trim().trimStart(',', '.', ';', ':', '!', '?', '—', '-')
+    }
     fun warmup(endpoint: String, apiKey: String) {
         Thread({
             try {
@@ -118,21 +138,24 @@ object AudioChunkTranslationClient {
                             Result.failure(IllegalStateException("Audio session changed; old audio ignored.")))
                         return@execute
                     }
+                    val recentContext = recentContextProvider().takeLast(3)
                     val transcribeBody = JSONObject().apply {
                         put("audio_base64", Base64.encodeToString(pcm, Base64.NO_WRAP))
                         val selectedSource = sourceLanguageProvider()
                         if (selectedSource.isNotBlank() && selectedSource != "auto") {
                             put("source_language", selectedSource.substringBefore("-"))
                         }
-                        put("recent_context", JSONArray(recentContextProvider().takeLast(3)))
+                        put("recent_context", JSONArray(recentContext))
                     }.toString()
                     val asr = request(endpoint, "/transcribe", apiKey, "POST", transcribeBody, 30000)
-                    val transcript = asr.optString("recognized_text").trim()
+                    val rawTranscript = asr.optString("recognized_text", asr.optString("transcript")).trim()
+                    val transcript = removeLeadingOverlap(rawTranscript, recentContext)
                     var detected = asr.optString("source_language").trim().substringBefore("-").lowercase()
                     if (detected.isBlank()) detected = sourceLanguageProvider().substringBefore("-").lowercase()
                     if (transcript.isBlank()) {
+                        // This window repeated only the previous dialogue; do not show it twice.
                         deliverInOrder(requestId, callback,
-                            Result.failure(IllegalStateException("Whisper did not detect speech in this audio chunk.")))
+                            Result.success(AudioSubtitleResult("", "", detected)))
                         return@execute
                     }
                     if (detected.isBlank() || detected == "auto" || detected == "und") {
@@ -144,7 +167,7 @@ object AudioChunkTranslationClient {
                         put("text", transcript.take(1200))
                         put("source_language", detected)
                         put("target_language", targetLanguage.substringBefore("-"))
-                        put("recent_context", JSONArray(recentContextProvider().takeLast(3)))
+                        put("recent_context", JSONArray(recentContext))
                     }.toString()
                     val translated = request(endpoint, "/translate", apiKey, "POST", translateBody, 30000)
                         .optString("translated_text").trim()

@@ -3,6 +3,7 @@ package com.livesub.app
 import android.Manifest
 import android.app.Activity
 import android.app.AlertDialog
+import android.graphics.Color
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.media.projection.MediaProjectionManager
@@ -68,19 +69,55 @@ class MainActivity : Activity() {
     }
 
     private fun buildScreen() {
+        val blueTheme = settings.getString("app_theme", "black") == "blue"
+        val bg = if (blueTheme) 0xFF071B35.toInt() else 0xFF090D16.toInt()
+        val surface = if (blueTheme) 0xFF102B4C.toInt() else 0xFF171F2D.toInt()
+        val accent = 0xFF278BFF.toInt()
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(22), dp(28), dp(22), dp(24))
-            setBackgroundColor(0xFF101827.toInt())
+            setPadding(dp(20), dp(24), dp(20), dp(28))
+            setBackgroundColor(bg)
         }
-        fun text(s: String, size: Float, color: Int = 0xFFFFFFFF.toInt()) =
-            TextView(this).apply { text=s; textSize=size; setTextColor(color); setPadding(0, dp(8), 0, dp(8)) }
-        root.addView(text("LiveSub", 30f))
-        root.addView(text("Floating live subtitles & translation", 15f, 0xFFB8C7DC.toInt()))
-        root.addView(text("Spoken language", 14f))
+        fun text(s: String, size: Float, color: Int = 0xFFFFFFFF.toInt(), bold: Boolean = false) =
+            TextView(this).apply {
+                text = s; textSize = size; setTextColor(color)
+                if (bold) setTypeface(null, android.graphics.Typeface.BOLD)
+                setPadding(0, dp(7), 0, dp(7))
+            }
+        fun section(title: String) {
+            root.addView(text(title, 15f, 0xFF75B7FF.toInt(), true))
+        }
+        fun styledButton(label: String, action: () -> Unit, primary: Boolean = false): Button {
+            return Button(this).apply {
+                text = label
+                textSize = 15f
+                setTypeface(null, android.graphics.Typeface.BOLD)
+                isAllCaps = false
+                setTextColor(Color.WHITE)
+                background = android.graphics.drawable.GradientDrawable().apply {
+                    cornerRadius = dp(14).toFloat()
+                    setColor(if (primary) accent else surface)
+                    setStroke(dp(1), if (primary) accent else 0xFF315477.toInt())
+                }
+                setPadding(dp(12), dp(8), dp(12), dp(8))
+                minHeight = dp(52)
+                setOnClickListener { action() }
+            }
+        }
+        root.addView(text("LiveSub", 32f, 0xFFFFFFFF.toInt(), true))
+        root.addView(text("LIVE TRANSLATION • FLOATING SUBTITLES", 12f, 0xFF9DB6D1.toInt(), true))
+        root.addView(styledButton(
+            "Theme: " + if (blueTheme) "Ocean Blue" else "Midnight Black  •  Change",
+            {
+                settings.edit().putString("app_theme", if (blueTheme) "black" else "blue").apply()
+                buildScreen()
+            }
+        ))
+        section("LANGUAGE SETTINGS")
+        root.addView(text("Spoken language", 14f, 0xFFE4EDF8.toInt(), true))
         source = Spinner(this)
-        root.addView(source)
         source.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, sourceOptions.map { it.first })
+        root.addView(source)
         val savedSource = settings.getString("source_locale", "auto")
         source.setSelection(sourceOptions.indexOfFirst { it.second == savedSource }.coerceAtLeast(0))
         source.onItemSelectedListener = object : android.widget.AdapterView.OnItemSelectedListener {
@@ -89,11 +126,10 @@ class MainActivity : Activity() {
                 settings.edit().putString("source_locale", sourceOptions[position].second).apply()
             }
         }
-        root.addView(text("Translate into", 14f))
+        root.addView(text("Translate into", 14f, 0xFFE4EDF8.toInt(), true))
         target = Spinner(this)
+        target.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, langs.map { it.first })
         root.addView(target)
-        val adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, langs.map { it.first })
-        target.adapter = adapter
         target.setSelection(langs.indexOfFirst { it.second == settings.getString("target_locale", "si-LK") }.coerceAtLeast(0))
         target.onItemSelectedListener = object : android.widget.AdapterView.OnItemSelectedListener {
             override fun onNothingSelected(parent: android.widget.AdapterView<*>?) = Unit
@@ -101,59 +137,65 @@ class MainActivity : Activity() {
                 settings.edit().putString("target_locale", langs[position].second).apply()
             }
         }
+        section("TEXT & PHOTO TRANSLATION")
+        root.addView(styledButton("TEXT TRANSLATION  →", {
+            startActivity(Intent(this@MainActivity, TextTranslationActivity::class.java))
+        }, true), LinearLayout.LayoutParams(-1, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(8) })
+        root.addView(styledButton("PHOTO / SCREENSHOT TRANSLATION  →", {
+            startActivity(Intent(this@MainActivity, TextTranslationActivity::class.java))
+        }), LinearLayout.LayoutParams(-1, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(8) })
+        section("LIVE AUDIO & VIDEO")
+        val allow = styledButton("Allow floating window", {
+            if (!Settings.canDrawOverlays(this@MainActivity))
+                startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
+            else status.text = "Floating window permission is ready."
+        })
+        val startMic = styledButton("Start microphone subtitles", { startMicrophoneMode() }, true)
+        val startPlayback = styledButton("Translate audio from video apps", { requestPlaybackCapture() })
+        val stop = styledButton("STOP LIVE TRANSLATION", {
+            stopService(Intent(this@MainActivity, SubtitleOverlayService::class.java))
+            status.text = "Stopped"
+        })
+        listOf(allow, startMic, startPlayback, stop).forEach {
+            root.addView(it, LinearLayout.LayoutParams(-1, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(8) })
+        }
+        section("ADVANCED")
+        root.addView(styledButton("ADVANCED SETTINGS  ⚙", { showAdvancedSettings() }))
+        serverStatus = text("AI server: " + if (settings.getString("translation_endpoint", "").isNullOrBlank()) "Not connected" else "Address saved", 13f, 0xFFFFD18A.toInt(), true)
+        root.addView(serverStatus!!)
+        status = text("Status: Ready", 14f, 0xFF8FE3B0.toInt(), true)
+        root.addView(status)
+        root.addView(text("Video-app audio mode requires Android capture approval. Some apps may block audio capture. Text/photo translation is a separate feature.", 12f, 0xFFAFC2D8.toInt()))
+        setContentView(ScrollView(this).apply { addView(root) })
+    }
 
-        val allow = Button(this).apply {
-            text = "Allow floating window"
-            setOnClickListener {
-                if (!Settings.canDrawOverlays(this@MainActivity))
-                    startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
-                else status.text = "Floating window permission is ready."
-            }
-        }
-        val server = Button(this).apply {
-            text = "Configure LiveSub AI server"
-            setOnClickListener { configureServer() }
-        }
-        serverStatus = text("AI server: " + if (settings.getString("translation_endpoint", "").isNullOrBlank()) "Not connected" else "Address saved", 13f, 0xFFFFD18A.toInt())
-        val testServer = Button(this).apply {
-            text = "Test AI server connection"
-            setOnClickListener {
-                val endpoint = settings.getString("translation_endpoint", BuildConfig.LIVESUB_API_URL)?.trim().orEmpty()
-                if (endpoint.isBlank()) {
-                    status.text = "Add an AI server address first."
-                } else {
-                    status.text = "Checking AI server and model readiness…"
-                    SelfHostedTranslationClient.checkHealth(endpoint, settings.getString("translation_api_key", "").orEmpty()) { result ->
-                        runOnUiThread {
-                            result.onSuccess { status.text = it }
-                                .onFailure { status.text = "AI server check failed: ${it.message ?: "Not reachable"}" }
+    private fun showAdvancedSettings() {
+        val choices = arrayOf("Configure AI server", "Test AI server connection", "Allow floating-window permission")
+        AlertDialog.Builder(this)
+            .setTitle("LiveSub Advanced")
+            .setItems(choices) { _, which ->
+                when (which) {
+                    0 -> configureServer()
+                    1 -> {
+                        val endpoint = settings.getString("translation_endpoint", BuildConfig.LIVESUB_API_URL)?.trim().orEmpty()
+                        if (endpoint.isBlank()) status.text = "Add an AI server address first."
+                        else {
+                            status.text = "Checking AI server and model readiness…"
+                            SelfHostedTranslationClient.checkHealth(endpoint, settings.getString("translation_api_key", "").orEmpty()) { result ->
+                                runOnUiThread {
+                                    result.onSuccess { status.text = it }
+                                        .onFailure { status.text = "AI server check failed: ${it.message ?: "Not reachable"}" }
+                                }
+                            }
                         }
                     }
+                    2 -> if (!Settings.canDrawOverlays(this))
+                        startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
+                    else status.text = "Floating window permission is ready."
                 }
             }
-        }
-        val startMic = Button(this).apply {
-            text = "Start using microphone"
-            setOnClickListener { startMicrophoneMode() }
-        }
-        val startPlayback = Button(this).apply {
-            text = "Translate audio from video apps"
-            setOnClickListener { requestPlaybackCapture() }
-        }
-        val stop = Button(this).apply {
-            text = "Stop"
-            setOnClickListener {
-                stopService(Intent(this@MainActivity, SubtitleOverlayService::class.java))
-                status.text = "Stopped"
-            }
-        }
-        status = text("Status: Ready", 14f, 0xFF8FE3B0.toInt())
-        listOf(allow, server, testServer, serverStatus!!, startMic, startPlayback, stop, status).forEach {
-            root.addView(it, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin=dp(8) })
-        }
-        root.addView(text("Video-app audio mode needs Android 13 or newer and your approval of the screen/audio capture prompt. Some apps block capture, so it may not work with every video.", 13f, 0xFFD5DEEA.toInt()))
-        root.addView(text("Microphone mode listens through the phone microphone. Video-app mode uses Android playback capture where allowed. Video audio mode sends audio chunks to your configured online AI server. Some apps block playback capture, so audio may not be available from every app.", 12f, 0xFFFFD18A.toInt()))
-        setContentView(ScrollView(this).apply { addView(root) })
+            .setNegativeButton("Close", null)
+            .show()
     }
 
     private fun ensurePermissionsAndOverlay(): Boolean {

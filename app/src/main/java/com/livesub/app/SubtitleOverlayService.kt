@@ -410,15 +410,18 @@ class SubtitleOverlayService : Service() {
                 if (translated.isNotBlank()) {
                     val sourceText = subtitleResult.transcript.ifBlank { translated }
                     val detectedSource = subtitleResult.sourceLanguage.substringBefore("-").lowercase()
-                    if (autoDetectSource && sourceLocale == "auto" && detectedSource.isNotBlank() && detectedSource != "und") {
-                        sourceLocale = detectedSource
+                    if (autoDetectSource && detectedSource.isNotBlank() && detectedSource != "und") {
+                        // Keep auto mode active for every chunk. Films can switch languages
+                        // between scenes or speakers; locking to the first detected language
+                        // makes later dialogue get transcribed in the wrong language.
                         speechLanguageDetected = true
+                        Log.i("LiveSubTest", "Auto-detected audio language for this chunk: $detectedSource")
                     }
                     contextMemory.remember(sourceText, translated)
                     Log.i("LiveSubTest", "Translated subtitle source=${subtitleResult.sourceLanguage} transcript=${sourceText.take(220)} translation=${translated.take(300)}")
                     mainHandler.post {
                         if (sessionId == playbackSessionId) {
-                            showText(SubtitleContextMemory.formatForOverlay(translated))
+                            showText(SubtitleContextMemory.formatForOverlay(contextMemory.recentSubtitleOverlay(translated)))
                         }
                     }
                 }
