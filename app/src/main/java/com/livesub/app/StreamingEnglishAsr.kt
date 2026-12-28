@@ -1,6 +1,8 @@
 package com.livesub.app
 
 import android.content.Context
+import android.os.StatFs
+import com.k2fsa.sherpa.onnx.FeatureConfig
 import com.k2fsa.sherpa.onnx.OnlineModelConfig
 import com.k2fsa.sherpa.onnx.OnlineRecognizer
 import com.k2fsa.sherpa.onnx.OnlineRecognizerConfig
@@ -12,37 +14,89 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.security.MessageDigest
 
-/** Incremental on-device English ASR. PCM is processed locally and never uploaded here. */
-class StreamingEnglishAsr(context: Context) {
+/** On-device multilingual incremental playback ASR (Nemotron 3.5 INT8). */
+class StreamingMultilingualAsr(context: Context, sourceLanguage: String) {
     data class Update(val text: String, val isFinal: Boolean)
-    private val modelDir = File(context.filesDir, "models/livesub-streaming-en-int8")
+
+    companion object {
+        private const val SAMPLE_RATE = 16000
+        private const val MODEL_REPO =
+            "https://huggingface.co/csukuangfj2/sherpa-onnx-nemotron-3.5-asr-streaming-0.6b-560ms-int8-2026-06-11/resolve/main"
+
+        private val supportedLanguages = setOf(
+            "en", "es", "fr", "it", "pt", "nl", "de", "tr", "ru", "ar",
+            "hi", "ja", "ko", "vi", "uk", "pl", "sv", "cs", "nb", "da",
+            "bg", "fi", "hr", "sk", "zh", "hu", "ro", "et"
+        )
+
+        fun supports(sourceLanguage: String): Boolean {
+            val code = sourceLanguage.trim().substringBefore("-").lowercase()
+            return code == "auto" || code in supportedLanguages
+        }
+
+        private fun modelLanguage(sourceLanguage: String): String {
+            val code = sourceLanguage.trim().substringBefore("-").lowercase()
+            return when (code) {
+                "", "auto" -> "auto"
+                "no" -> "nb"
+                else -> code
+            }
+        }
+    }
+
+    private val modelDir = File(context.filesDir, "models/livesub-nemotron35-560ms-int8")
+    private val language = modelLanguage(sourceLanguage)
     private var recognizer: OnlineRecognizer? = null
     private var stream: OnlineStream? = null
 
-    fun prepare() {
+    fun prepare(onStatus: (String) -> Unit = {}) {
         if (recognizer != null) return
         modelDir.mkdirs()
         val files = listOf(
-            ModelFile("encoder.int8.onnx", "https://huggingface.co/akm9191/sherpa-onnx-streaming-zipformer-en-int8/resolve/main/encoder.int8.onnx", "563fde436d16cf7607cf408cd6b30909819d03162652ef389c2450ced3f45ac1"),
-            ModelFile("decoder.int8.onnx", "https://huggingface.co/akm9191/sherpa-onnx-streaming-zipformer-en-int8/resolve/main/decoder.int8.onnx", "98da299f471e38bb4e1a8df579b8cc9122d6039576a77e357b3c60f17dd83b02"),
-            ModelFile("joiner.int8.onnx", "https://huggingface.co/akm9191/sherpa-onnx-streaming-zipformer-en-int8/resolve/main/joiner.int8.onnx", "d944208d660d67c8d72cd2acaeac971fa5ceb8c80e76c1968148846fedd6e297"),
-            ModelFile("tokens.txt", "https://huggingface.co/akm9191/sherpa-onnx-streaming-zipformer-en-int8/resolve/main/tokens.txt", "49e3c2646595fd907228b3c6787069658f67b17377c60aeb8619c4551b2316fb")
+            ModelFile("encoder.int8.onnx", "$MODEL_REPO/encoder.int8.onnx", 657601403L,
+                "012e9321373af99021415e0b0eb3ec827b4be3153be6f30d9b448fe65e896e68"),
+            ModelFile("decoder.int8.onnx", "$MODEL_REPO/decoder.int8.onnx", 14978075L,
+                "19f9c98fc6d0a2c33a65a43b36fdb2e914c26c0aa9764be3aebc502a1e982fb0"),
+            ModelFile("joiner.int8.onnx", "$MODEL_REPO/joiner.int8.onnx", 9504438L,
+                "4101c7c679a0bc30483794b27a059e34e79232aa2068d78d51231a22c8b0d7ce"),
+            ModelFile("tokens.txt", "$MODEL_REPO/tokens.txt", 131440L,
+                "729cc103155bafa785f9cd45746cd41cabe97eab7182fc04d594129587958f8a")
         )
-        files.forEach { downloadAndVerify(it) }
-        val model = OnlineTransducerModelConfig(
+        val missingBytes = files.filterNot { isVerified(File(modelDir, it.name), it) }
+            .sumOf { it.bytes }
+        val available = StatFs(modelDir.absolutePath).availableBytes
+        check(available >= missingBytes + 64L * 1024L * 1024L) {
+            "Not enough free storage for multilingual ASR. About ${missingBytes / (1024 * 1024)} MB is required."
+        }
+        files.forEach { file ->
+            if (!isVerified(File(modelDir, file.name), file)) {
+                onStatus("Downloading multilingual speech model: ${file.name}…")
+                downloadAndVerify(file)
+            }
+        }
+
+        onStatus("Loading multilingual streaming model…")
+        val transducer = OnlineTransducerModelConfig(
             encoder = File(modelDir, "encoder.int8.onnx").absolutePath,
             decoder = File(modelDir, "decoder.int8.onnx").absolutePath,
             joiner = File(modelDir, "joiner.int8.onnx").absolutePath
         )
         val modelConfig = OnlineModelConfig(
-            transducer = model,
+            transducer = transducer,
             tokens = File(modelDir, "tokens.txt").absolutePath,
             numThreads = 2,
-            provider = "cpu",
-            modelType = "zipformer"
+            provider = "cpu"
         )
-        recognizer = OnlineRecognizer(config = OnlineRecognizerConfig(modelConfig = modelConfig))
-        stream = recognizer!!.createStream()
+        val config = OnlineRecognizerConfig(
+            featConfig = FeatureConfig(sampleRate = SAMPLE_RATE, featureDim = 128),
+            modelConfig = modelConfig,
+            enableEndpoint = true,
+            decodingMethod = "greedy_search"
+        )
+        recognizer = OnlineRecognizer(config = config)
+        stream = recognizer!!.createStream().also {
+            it.setOption("language", language)
+        }
     }
 
     @Synchronized
@@ -57,7 +111,7 @@ class StreamingEnglishAsr(context: Context) {
             val hi = pcm16[i * 2 + 1].toInt()
             samples[i] = (((hi shl 8) or lo).toShort()).toInt() / 32768.0f
         }
-        activeStream.acceptWaveform(samples, 16000)
+        activeStream.acceptWaveform(samples, SAMPLE_RATE)
         while (activeRecognizer.isReady(activeStream)) activeRecognizer.decode(activeStream)
         val text = activeRecognizer.getResult(activeStream).text.trim()
         val final = activeRecognizer.isEndpoint(activeStream)
@@ -73,21 +127,37 @@ class StreamingEnglishAsr(context: Context) {
         recognizer = null
     }
 
-    private data class ModelFile(val name: String, val url: String, val sha256: String)
+    private data class ModelFile(val name: String, val url: String, val bytes: Long, val sha256: String)
+
+    private fun isVerified(file: File, spec: ModelFile): Boolean =
+        file.exists() && file.length() == spec.bytes && sha256(file) == spec.sha256
+
     private fun downloadAndVerify(file: ModelFile) {
         val destination = File(modelDir, file.name)
-        if (destination.exists() && sha256(destination) == file.sha256) return
         val temp = File(modelDir, file.name + ".download")
         var connection: HttpURLConnection? = null
         try {
             connection = (URL(file.url).openConnection() as HttpURLConnection).apply {
-                connectTimeout = 15000
-                readTimeout = 60000
+                connectTimeout = 20000
+                readTimeout = 120000
                 instanceFollowRedirects = true
                 setRequestProperty("User-Agent", "LiveSub-Android")
             }
             if (connection.responseCode !in 200..299) error("Model download failed (${connection.responseCode})")
-            connection.inputStream.use { input -> FileOutputStream(temp).use { output -> input.copyTo(output) } }
+            val contentLength = connection.contentLengthLong
+            if (contentLength > 0 && contentLength != file.bytes) error("Unexpected model file size: ${file.name}")
+            connection.inputStream.use { input ->
+                FileOutputStream(temp).use { output ->
+                    val buffer = ByteArray(256 * 1024)
+                    while (true) {
+                        val count = input.read(buffer)
+                        if (count < 0) break
+                        output.write(buffer, 0, count)
+                    }
+                    output.fd.sync()
+                }
+            }
+            check(temp.length() == file.bytes) { "Incomplete model download: ${file.name}" }
             check(sha256(temp) == file.sha256) { "Model file verification failed: ${file.name}" }
             if (destination.exists()) destination.delete()
             check(temp.renameTo(destination)) { "Could not save model file: ${file.name}" }
@@ -100,13 +170,15 @@ class StreamingEnglishAsr(context: Context) {
     private fun sha256(file: File): String {
         val digest = MessageDigest.getInstance("SHA-256")
         file.inputStream().use { input ->
-            val buffer = ByteArray(64 * 1024)
+            val buffer = ByteArray(256 * 1024)
             while (true) {
                 val count = input.read(buffer)
                 if (count < 0) break
                 digest.update(buffer, 0, count)
             }
         }
-        return digest.digest().joinToString("") { (it.toInt() and 0xff).toString(16).padStart(2, '0') }
+        return digest.digest().joinToString("") {
+            (it.toInt() and 0xff).toString(16).padStart(2, '0')
+        }
     }
 }
