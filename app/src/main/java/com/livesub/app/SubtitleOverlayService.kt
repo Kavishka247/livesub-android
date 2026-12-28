@@ -688,8 +688,10 @@ class SubtitleOverlayService : Service() {
             ) { result ->
                 mainHandler.post {
                     result.onSuccess { translated ->
-                        contextMemory.remember(phrase, translated)
-                        showText(SubtitleContextMemory.formatForOverlay(translated))
+                        if (requestId == translationRequestId) {
+                            contextMemory.remember(phrase, translated)
+                            showText(SubtitleContextMemory.formatForOverlay(translated))
+                        }
                     }.onFailure {
                         if (requestId == translationRequestId) {
                             translateWithOnDeviceModel(phrase, sourceTag, requestId)
