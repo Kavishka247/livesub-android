@@ -60,6 +60,9 @@ object SelfHostedTranslationClient {
     private fun enqueue(job: TranslationJob) {
         synchronized(queueLock) {
             pendingJob = job
+            // Cancel the obsolete in-flight SSE response so the newest phrase
+            // does not wait behind a translation for an older ASR hypothesis.
+            activeConnection?.disconnect()
             if (!workerRunning) {
                 workerRunning = true
                 Thread({ drainLatestQueue() }, "LiveSubLatestTranslation").apply {
