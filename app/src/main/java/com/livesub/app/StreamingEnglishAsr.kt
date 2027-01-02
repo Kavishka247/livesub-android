@@ -134,20 +134,52 @@ class StreamingMultilingualAsr(context: Context, sourceLanguage: String) {
 
     private fun downloadAndVerify(file: ModelFile) {
         val destination = File(modelDir, file.name)
-        val temp = File(modelDir, file.name + ".download")
+        // Keep a verified-length partial file so an interrupted large model
+        // download can resume instead of consuming the user's data again.
+        val temp = File(modelDir, file.name + ".part")
         var connection: HttpURLConnection? = null
         try {
+            var offset = temp.takeIf { it.exists() }?.length() ?: 0L
+            if (offset > file.bytes) {
+                temp.delete()
+                offset = 0L
+            }
+            if (offset == file.bytes) {
+                if (sha256(temp) == file.sha256) {
+                    if (destination.exists()) destination.delete()
+                    check(temp.renameTo(destination)) { "Could not save model file: ${file.name}" }
+                    return
+                }
+                temp.delete()
+                offset = 0L
+            }
+
             connection = (URL(file.url).openConnection() as HttpURLConnection).apply {
                 connectTimeout = 20000
                 readTimeout = 120000
                 instanceFollowRedirects = true
                 setRequestProperty("User-Agent", "LiveSub-Android")
+                setRequestProperty("Accept-Encoding", "identity")
+                if (offset > 0L) setRequestProperty("Range", "bytes=${offset}-")
             }
-            if (connection.responseCode !in 200..299) error("Model download failed (${connection.responseCode})")
+            val status = connection.responseCode
+            if (offset > 0L && status == HttpURLConnection.HTTP_OK) {
+                // The server ignored Range; safely restart rather than append
+                // a full response to the existing partial file.
+                offset = 0L
+            } else if (offset > 0L && status != HttpURLConnection.HTTP_PARTIAL) {
+                error("Model resume failed ($status): ${file.name}")
+            } else if (offset == 0L && status !in 200..299) {
+                error("Model download failed ($status): ${file.name}")
+            }
+
+            val expectedRemaining = file.bytes - offset
             val contentLength = connection.contentLengthLong
-            if (contentLength > 0 && contentLength != file.bytes) error("Unexpected model file size: ${file.name}")
+            if (contentLength > 0L && contentLength != expectedRemaining) {
+                error("Unexpected model response size: ${file.name}")
+            }
             connection.inputStream.use { input ->
-                FileOutputStream(temp).use { output ->
+                FileOutputStream(temp, offset > 0L).use { output ->
                     val buffer = ByteArray(256 * 1024)
                     while (true) {
                         val count = input.read(buffer)
@@ -158,12 +190,15 @@ class StreamingMultilingualAsr(context: Context, sourceLanguage: String) {
                 }
             }
             check(temp.length() == file.bytes) { "Incomplete model download: ${file.name}" }
-            check(sha256(temp) == file.sha256) { "Model file verification failed: ${file.name}" }
+            check(sha256(temp) == file.sha256) {
+                temp.delete()
+                "Model file verification failed: ${file.name}"
+            }
             if (destination.exists()) destination.delete()
             check(temp.renameTo(destination)) { "Could not save model file: ${file.name}" }
         } finally {
             connection?.disconnect()
-            if (temp.exists()) temp.delete()
+            // Intentionally retain .part on network interruption for resuming.
         }
     }
 
