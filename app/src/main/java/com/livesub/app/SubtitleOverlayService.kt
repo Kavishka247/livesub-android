@@ -61,6 +61,10 @@ class SubtitleOverlayService : Service() {
     private var translator: Translator? = null
     private var languageIdentifier: LanguageIdentifier? = null
     private var translatorLanguagePair: String? = null
+    // Keep one model download in flight and always translate the newest partial phrase.
+    private var translatorReadyPair: String? = null
+    private var translatorDownloadInProgressPair: String? = null
+    private var pendingLocalTranslation: Triple<String, String, Long>? = null
     @Volatile private var translationRequestId = 0L
     private var sourceLocale = "auto"
     private var targetLocale = "si-LK"
@@ -96,6 +100,10 @@ class SubtitleOverlayService : Service() {
         when (intent?.action) {
             ACTION_START -> {
                 promoteToForeground(false)
+                translationRequestId++
+                pendingLocalTranslation = null
+                translationRequestId++
+                pendingLocalTranslation = null
                 sourceLocale = intent.getStringExtra(EXTRA_SOURCE) ?: "auto"
                 autoDetectSource = sourceLocale == "auto"
                 speechLanguageDetected = false
@@ -785,11 +793,14 @@ class SubtitleOverlayService : Service() {
             showText(phrase)
             return
         }
-        showText("Translating…")
+
         try {
             val pair = "${sourceTag.substringBefore("-")}->${targetLocale.substringBefore("-")}"
             if (translator == null || translatorLanguagePair != pair) {
                 translator?.close()
+                translatorReadyPair = null
+                translatorDownloadInProgressPair = null
+                pendingLocalTranslation = null
                 translator = Translation.getClient(
                     TranslatorOptions.Builder().setSourceLanguage(from).setTargetLanguage(to).build()
                 )
@@ -799,28 +810,59 @@ class SubtitleOverlayService : Service() {
                 showText("Translation is unavailable.")
                 return
             }
-            activeTranslator.downloadModelIfNeeded().addOnSuccessListener {
-                if (requestId != translationRequestId) return@addOnSuccessListener
-                activeTranslator.translate(phrase).addOnSuccessListener { result ->
-                    if (requestId == translationRequestId) {
-                        contextMemory.remember(phrase, result)
-                        showText(result)
+
+            // While the language pack downloads, replace the queued text with the
+            // newest growing ASR hypothesis instead of starting overlapping downloads.
+            if (translatorReadyPair != pair) {
+                pendingLocalTranslation = Triple(phrase, sourceTag, requestId)
+                if (translatorDownloadInProgressPair == pair) return
+
+                translatorDownloadInProgressPair = pair
+                showText("Preparing offline translation model…")
+                activeTranslator.downloadModelIfNeeded()
+                    .addOnSuccessListener {
+                        if (translator !== activeTranslator || translatorLanguagePair != pair) return@addOnSuccessListener
+                        translatorReadyPair = pair
+                        translatorDownloadInProgressPair = null
+                        val pending = pendingLocalTranslation
+                        pendingLocalTranslation = null
+                        if (pending != null && pending.second.substringBefore("-") + "->" + targetLocale.substringBefore("-") == pair) {
+                            translateOnDeviceNow(activeTranslator, pending.first, pending.third)
+                        }
                     }
-                }.addOnFailureListener {
-                    if (requestId == translationRequestId) {
-                        if (allowOnlineTranslation) translateOnline(phrase, sourceTag, targetLocale, requestId)
-                        else showText("Local translation failed. Online translation is not enabled.")
+                    .addOnFailureListener {
+                        if (translator !== activeTranslator || translatorLanguagePair != pair) return@addOnFailureListener
+                        translatorDownloadInProgressPair = null
+                        val pending = pendingLocalTranslation
+                        pendingLocalTranslation = null
+                        if (pending != null && pending.third == translationRequestId) {
+                            if (allowOnlineTranslation) translateOnline(pending.first, pending.second, targetLocale, pending.third)
+                            else showText("Could not download the offline translation model.")
+                        }
                     }
-                }
-            }.addOnFailureListener {
-                if (requestId == translationRequestId) {
-                    if (allowOnlineTranslation) translateOnline(phrase, sourceTag, targetLocale, requestId)
-                    else showText("Could not download the translation model.")
-                }
+                return
             }
+
+            translateOnDeviceNow(activeTranslator, phrase, requestId)
         } catch (_: Exception) {
             if (requestId == translationRequestId) showText("Translation is unavailable.")
         }
+    }
+
+    private fun translateOnDeviceNow(activeTranslator: Translator, phrase: String, requestId: Long) {
+        activeTranslator.translate(phrase)
+            .addOnSuccessListener { result ->
+                if (requestId == translationRequestId) {
+                    contextMemory.remember(phrase, result)
+                    showText(result)
+                }
+            }
+            .addOnFailureListener {
+                if (requestId == translationRequestId) {
+                    if (allowOnlineTranslation) translateOnline(phrase, sourceLocale, targetLocale, requestId)
+                    else showText("Local translation failed. Online translation is not enabled.")
+                }
+            }
     }
 
     private fun translateOnline(phrase: String, sourceTag: String, targetTag: String, requestId: Long) {
@@ -876,6 +918,9 @@ class SubtitleOverlayService : Service() {
         translationRequestId++
         translator?.close()
         translator = null
+        translatorReadyPair = null
+        translatorDownloadInProgressPair = null
+        pendingLocalTranslation = null
         languageIdentifier?.close()
         languageIdentifier = null
         translatorLanguagePair = null
