@@ -18,8 +18,9 @@ android {
         applicationId = "com.livesub.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 12
-        versionName = "2.2"
+        versionCode = 42
+        versionName = "2.3"
+        buildConfigField("int", "LIVESUB_BUILD_NUMBER", "42")
     }
 
     compileOptions {
