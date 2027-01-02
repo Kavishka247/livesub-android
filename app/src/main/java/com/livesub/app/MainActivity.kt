@@ -177,6 +177,24 @@ class MainActivity : Activity() {
                 startActivityForResult(Intent.createChooser(pick, "Choose a photo"), REQUEST_PHOTO)
             }
         }
+        val screenTranslate = Button(this).apply {
+            text = "Translate current phone screen"
+            setOnClickListener {
+                val enabled = Settings.Secure.getString(contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES).orEmpty()
+                val component = "$packageName/.ScreenTranslationAccessibilityService"
+                if (!enabled.contains(component, ignoreCase = true)) {
+                    AlertDialog.Builder(this@MainActivity)
+                        .setTitle("Enable LiveSub screen translation")
+                        .setMessage("Android Accessibility access is required to read visible text after you press Translate current phone screen. LiveSub reads the current screen only on your request and uses on-device translation. Enable LiveSub in Accessibility settings, then return here.")
+                        .setPositiveButton("Open settings") { _, _ -> startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
+                        .setNegativeButton("Cancel", null)
+                        .show()
+                } else {
+                    sendBroadcast(Intent(ScreenTranslationAccessibilityService.ACTION_TRANSLATE_SCREEN).setPackage(packageName))
+                    status.text = "Reading and translating the current screen…"
+                }
+            }
+        }
         val startMic = Button(this).apply {
             text = "Start using microphone"
             setOnClickListener { startMicrophoneMode() }
@@ -193,7 +211,7 @@ class MainActivity : Activity() {
             }
         }
         status = text("Status: Ready", 14f, 0xFF8FE3B0.toInt())
-        listOf(allow, server, testServer, serverStatus!!, modelButton, modelProgress, modelStatus, textInput, translateText, choosePhoto, translationOutput, startMic, startPlayback, stop, status).forEach {
+        listOf(allow, server, testServer, serverStatus!!, modelButton, modelProgress, modelStatus, textInput, translateText, choosePhoto, translationOutput, screenTranslate, startMic, startPlayback, stop, status).forEach {
             root.addView(it, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin=dp(8) })
         }
         root.addView(text("Video-app audio mode needs Android 13 or newer and your approval of the screen/audio capture prompt. Some apps block capture, so it may not work with every video.", 13f, 0xFFD5DEEA.toInt()))
