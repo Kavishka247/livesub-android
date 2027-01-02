@@ -26,6 +26,10 @@ This Worker provides LiveSub's cloud inference path:
 
 Set a private secret named `LIVESUB_API_KEY` in Cloudflare and enter the same value in LiveSub's **Configure LiveSub AI server** settings. Never commit or paste the key into chat, source files or APK build configuration.
 
+## CI validation
+
+Every LiveSub build now bundles this Worker with Wrangler in dry-run mode before publishing an APK. This catches TypeScript/bundling errors without deploying or requiring Cloudflare credentials.
+
 ## Deploy
 
 The repository's GitHub Actions workflow deploys this folder to the Worker after changes reach `main`. It requires repository secrets `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID` and `LIVESUB_API_KEY`.
