@@ -12,8 +12,6 @@ import android.os.Bundle
 import android.provider.Settings
 import android.view.ViewGroup
 import android.widget.*
-import android.os.Build
-import android.content.pm.PackageManager
 import androidx.core.content.FileProvider
 import org.json.JSONArray
 import java.io.File
