@@ -117,6 +117,7 @@ class SubtitleOverlayService : Service() {
             ACTION_START_PLAYBACK -> {
                 promoteToForeground(true)
                 translationRequestId++
+                hasDisplayedSubtitle = false
                 pendingLocalTranslation = null
                 sourceLocale = intent.getStringExtra(EXTRA_SOURCE) ?: "auto"
                 autoDetectSource = sourceLocale == "auto"
@@ -619,7 +620,7 @@ class SubtitleOverlayService : Service() {
                 translationResult.onSuccess { translated ->
                     if (translated.isNotBlank()) {
                         contextMemory.remember(transcript, translated)
-                        showText(SubtitleContextMemory.formatForOverlay(translated))
+                        showTranslation(SubtitleContextMemory.formatForOverlay(translated))
                     }
                 }.onFailure { error ->
                     showText("Translation unavailable. Waiting for the next sentence…")
@@ -784,7 +785,7 @@ class SubtitleOverlayService : Service() {
                     result.onSuccess { translated ->
                         if (requestId == translationRequestId) {
                             contextMemory.remember(phrase, translated)
-                            showText(SubtitleContextMemory.formatForOverlay(translated))
+                            showTranslation(SubtitleContextMemory.formatForOverlay(translated))
                         }
                     }.onFailure { error ->
                         if (requestId == translationRequestId) {
