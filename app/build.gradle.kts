@@ -33,6 +33,7 @@ android {
 }
 
 dependencies {
+    implementation("androidx.core:core-ktx:1.15.0")
     // Local streaming speech recognition for incremental subtitle updates.
     implementation("com.github.k2-fsa.sherpa-onnx:sherpa-onnx:v1.13.5")
     implementation("com.google.mlkit:translate:17.0.3")
