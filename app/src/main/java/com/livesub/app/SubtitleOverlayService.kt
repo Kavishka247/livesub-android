@@ -75,6 +75,7 @@ class SubtitleOverlayService : Service() {
     private var lastPhrase = ""
     private val mainHandler = Handler(Looper.getMainLooper())
     private var active = false
+    @Volatile private var hasDisplayedSubtitle = false
 
     private var mediaProjection: MediaProjection? = null
     private var projectionCallback: MediaProjection.Callback? = null
@@ -101,6 +102,7 @@ class SubtitleOverlayService : Service() {
             ACTION_START -> {
                 promoteToForeground(false)
                 translationRequestId++
+                hasDisplayedSubtitle = false
                 pendingLocalTranslation = null
                 sourceLocale = intent.getStringExtra(EXTRA_SOURCE) ?: "auto"
                 autoDetectSource = sourceLocale == "auto"
@@ -226,6 +228,12 @@ class SubtitleOverlayService : Service() {
     }
 
     private fun showText(value: String) { subtitle?.post { subtitle?.text = SubtitleContextMemory.formatForOverlay(value) } }
+
+    private fun showTranslation(value: String) {
+        if (value.isBlank()) return
+        hasDisplayedSubtitle = true
+        showText(value)
+    }
 
     private fun beginRecognition() {
         if (!SpeechRecognizer.isRecognitionAvailable(this)) {
@@ -558,7 +566,7 @@ class SubtitleOverlayService : Service() {
                     Log.i("LiveSubTest", "Translated subtitle source=${subtitleResult.sourceLanguage} transcript=${sourceText.take(220)} translation=${translated.take(300)}")
                     mainHandler.post {
                         if (sessionId == playbackSessionId) {
-                            showText(SubtitleContextMemory.formatForOverlay(translated))
+                            showTranslation(SubtitleContextMemory.formatForOverlay(translated))
                         }
                     }
                 }
@@ -763,7 +771,7 @@ class SubtitleOverlayService : Service() {
         val endpoint = preferences.getString("translation_endpoint", "").orEmpty().trim().let { saved -> if (saved.isBlank() || saved.contains("livesub-translation.vercel.app") || saved.contains("livesub-translation.kavishkaakalanka274.workers.dev")) BuildConfig.LIVESUB_API_URL else saved }
         val apiKey = preferences.getString("translation_api_key", "").orEmpty()
         if (endpoint.isNotEmpty() && apiKey.isNotBlank()) {
-            showText("Translating with LiveSub AI…")
+            if (!hasDisplayedSubtitle) showText("Listening… waiting for translated subtitles")
             SelfHostedTranslationClient.translate(
                 endpoint,
                 apiKey,
@@ -782,7 +790,10 @@ class SubtitleOverlayService : Service() {
                         if (requestId == translationRequestId) {
                             val localTarget = TranslateLanguage.fromLanguageTag(targetLocale.substringBefore("-"))
                             if (localTarget == null) {
-                                showText("LiveSub AI translation failed: ${error.message ?: "server unavailable"}. Check the AI server and API key.")
+                                Log.w("LiveSubTranslation", "AI translation failed", error)
+                                if (!hasDisplayedSubtitle) {
+                                    showText("LiveSub AI translation failed: ${error.message ?: "server unavailable"}. Check the AI server and API key.")
+                                }
                             } else {
                                 translateWithOnDeviceModel(phrase, sourceTag, requestId)
                             }
@@ -793,7 +804,7 @@ class SubtitleOverlayService : Service() {
             return
         }
         if (TranslateLanguage.fromLanguageTag(targetLocale.substringBefore("-")) == null) {
-            showText("This target language needs the LiveSub AI server. Configure its HTTPS address and API key in settings.")
+            if (!hasDisplayedSubtitle) showText("This target language needs the LiveSub AI server. Configure its HTTPS address and API key in settings.")
             return
         }
         translateWithOnDeviceModel(phrase, sourceTag, requestId)
@@ -809,7 +820,7 @@ class SubtitleOverlayService : Service() {
         }
         if (from == to) {
             contextMemory.remember(phrase, phrase)
-            showText(phrase)
+            showTranslation(phrase)
             return
         }
 
@@ -837,7 +848,7 @@ class SubtitleOverlayService : Service() {
                 if (translatorDownloadInProgressPair == pair) return
 
                 translatorDownloadInProgressPair = pair
-                showText("Preparing offline translation model…")
+                if (!hasDisplayedSubtitle) showText("Preparing offline translation model…")
                 activeTranslator.downloadModelIfNeeded()
                     .addOnSuccessListener {
                         if (translator !== activeTranslator || translatorLanguagePair != pair) return@addOnSuccessListener
@@ -873,7 +884,7 @@ class SubtitleOverlayService : Service() {
             .addOnSuccessListener { result ->
                 if (requestId == translationRequestId) {
                     contextMemory.remember(phrase, result)
-                    showText(result)
+                    showTranslation(result)
                 }
             }
             .addOnFailureListener {
@@ -891,7 +902,7 @@ class SubtitleOverlayService : Service() {
             showText("Sentence is too long for the free online translation service.")
             return
         }
-        showText("Translating online…")
+        if (!hasDisplayedSubtitle) showText("Waiting for online translation…")
         Thread({
             var connection: HttpURLConnection? = null
             try {
