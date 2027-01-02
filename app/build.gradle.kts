@@ -18,8 +18,8 @@ android {
         applicationId = "com.livesub.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 12
-        versionName = "2.2"
+        versionCode = providers.gradleProperty("LIVESUB_VERSION_CODE").orElse("12").get().toInt()
+        versionName = providers.gradleProperty("LIVESUB_VERSION_NAME").orElse("2.2").get()
     }
 
     compileOptions {
