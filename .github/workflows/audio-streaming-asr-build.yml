@@ -2,7 +2,7 @@ name: LiveSub streaming ASR Android build
 
 on:
   push:
-    branches: [ audio-streaming-asr ]
+    branches: [ audio-streaming-asr, complete-app-progress-update ]
   workflow_dispatch:
 
 permissions:
