@@ -49,7 +49,7 @@ class StreamingMultilingualAsr(context: Context, sourceLanguage: String) {
     private var recognizer: OnlineRecognizer? = null
     private var stream: OnlineStream? = null
 
-    fun prepare(onStatus: (String) -> Unit = {}) {
+    fun prepare(onStatus: (String) -> Unit = {}, onProgress: (Long, Long) -> Unit = { _, _ -> }) {
         if (recognizer != null) return
         modelDir.mkdirs()
         val files = listOf(
@@ -68,10 +68,17 @@ class StreamingMultilingualAsr(context: Context, sourceLanguage: String) {
         check(available >= missingBytes + 64L * 1024L * 1024L) {
             "Not enough free storage for multilingual ASR. About ${missingBytes / (1024 * 1024)} MB is required."
         }
+        val totalBytes = files.sumOf { it.bytes }
+        var completedBytes = files.filter { isVerified(File(modelDir, it.name), it) }.sumOf { it.bytes }
+        onProgress(completedBytes, totalBytes)
         files.forEach { file ->
             if (!isVerified(File(modelDir, file.name), file)) {
                 onStatus("Downloading multilingual speech model: ${file.name}…")
-                downloadAndVerify(file)
+                downloadAndVerify(file) { fileDownloaded ->
+                    onProgress((completedBytes + fileDownloaded).coerceAtMost(totalBytes), totalBytes)
+                }
+                completedBytes += file.bytes
+                onProgress(completedBytes, totalBytes)
             }
         }
 
@@ -132,7 +139,7 @@ class StreamingMultilingualAsr(context: Context, sourceLanguage: String) {
     private fun isVerified(file: File, spec: ModelFile): Boolean =
         file.exists() && file.length() == spec.bytes && sha256(file) == spec.sha256
 
-    private fun downloadAndVerify(file: ModelFile) {
+    private fun downloadAndVerify(file: ModelFile, onProgress: (Long) -> Unit) {
         val destination = File(modelDir, file.name)
         // Keep a verified-length partial file so an interrupted large model
         // download can resume instead of consuming the user's data again.
@@ -173,6 +180,8 @@ class StreamingMultilingualAsr(context: Context, sourceLanguage: String) {
                 error("Model download failed ($status): ${file.name}")
             }
 
+            val initialOffset = offset
+            onProgress(offset)
             val expectedRemaining = file.bytes - offset
             val contentLength = connection.contentLengthLong
             if (contentLength > 0L && contentLength != expectedRemaining) {
@@ -181,10 +190,13 @@ class StreamingMultilingualAsr(context: Context, sourceLanguage: String) {
             connection.inputStream.use { input ->
                 FileOutputStream(temp, offset > 0L).use { output ->
                     val buffer = ByteArray(256 * 1024)
+                    var downloaded = initialOffset
                     while (true) {
                         val count = input.read(buffer)
                         if (count < 0) break
                         output.write(buffer, 0, count)
+                        downloaded += count
+                        onProgress(downloaded.coerceAtMost(file.bytes))
                     }
                     output.fd.sync()
                 }
