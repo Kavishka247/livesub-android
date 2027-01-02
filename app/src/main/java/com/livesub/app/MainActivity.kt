@@ -259,8 +259,9 @@ class MainActivity : Activity() {
                 val tag = release.optString("tag_name")
                 val remoteCode = tag.removePrefix("build-").toLongOrNull()
                     ?: error("The latest release does not contain a valid app version.")
-                val currentCode = if (Build.VERSION.SDK_INT >= 28) packageManager.getPackageInfo(packageName, 0).longVersionCode
-                    else @Suppress("DEPRECATION") packageManager.getPackageInfo(packageName, 0).versionCode.toLong()
+                @Suppress("DEPRECATION")
+                val currentInfo = packageManager.getPackageInfo(packageName, 0)
+                val currentCode = if (Build.VERSION.SDK_INT >= 28) currentInfo.longVersionCode else currentInfo.versionCode.toLong()
                 val assets = release.optJSONArray("assets") ?: JSONArray()
                 var apkUrl: String? = null
                 var apkSize = 0L
