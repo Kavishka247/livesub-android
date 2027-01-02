@@ -53,6 +53,7 @@ class MainActivity : Activity() {
     private lateinit var source: Spinner
     private val sourceOptions by lazy { listOf("Auto detect" to "auto") + langs }
     private lateinit var status: TextView
+    private val appUpdater by lazy { AppUpdateManager(this) }
     private var onlineTranslationAllowed = false
     private val settings by lazy { getSharedPreferences("livesub_settings", MODE_PRIVATE) }
     private var serverStatus: TextView? = null
@@ -132,6 +133,12 @@ class MainActivity : Activity() {
                 }
             }
         }
+        val update = Button(this).apply {
+            text = "Check for Updates"
+            setOnClickListener {
+                appUpdater.checkAndDownload { message -> status.text = message }
+            }
+        }
         val startMic = Button(this).apply {
             text = "Start using microphone"
             setOnClickListener { startMicrophoneMode() }
@@ -148,7 +155,7 @@ class MainActivity : Activity() {
             }
         }
         status = text("Status: Ready", 14f, 0xFF8FE3B0.toInt())
-        listOf(allow, server, testServer, serverStatus!!, startMic, startPlayback, stop, status).forEach {
+        listOf(allow, server, testServer, serverStatus!!, update, startMic, startPlayback, stop, status).forEach {
             root.addView(it, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin=dp(8) })
         }
         root.addView(text("Video-app audio mode needs Android 13 or newer and your approval of the screen/audio capture prompt. Some apps block capture, so it may not work with every video.", 13f, 0xFFD5DEEA.toInt()))
