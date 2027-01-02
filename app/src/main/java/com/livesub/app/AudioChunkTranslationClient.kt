@@ -130,12 +130,12 @@ object AudioChunkTranslationClient {
                         IllegalStateException("Audio backlog skipped an older segment to keep subtitles live.")
                     ))
                 },
-                work = {
+                work = work@{
                 try {
                     if (!sessionIsCurrent()) {
                         deliverInOrder(requestId, callback,
                             Result.failure(IllegalStateException("Audio session changed; old audio ignored.")))
-                        return@execute
+                        return@work
                     }
                     val transcribeBody = JSONObject().apply {
                         put("audio_base64", Base64.encodeToString(pcm, Base64.NO_WRAP))
@@ -152,12 +152,12 @@ object AudioChunkTranslationClient {
                     if (transcript.isBlank()) {
                         deliverInOrder(requestId, callback,
                             Result.failure(IllegalStateException("Whisper did not detect speech in this audio chunk.")))
-                        return@execute
+                        return@work
                     }
                     if (detected.isBlank() || detected == "auto" || detected == "und") {
                         deliverInOrder(requestId, callback,
                             Result.failure(IllegalStateException("Speech was transcribed, but its language was not detected. Select the spoken language manually and retry.")))
-                        return@execute
+                        return@work
                     }
                     val translateBody = JSONObject().apply {
                         put("text", transcript.take(1200))
