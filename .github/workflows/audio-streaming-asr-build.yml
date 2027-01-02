@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   android-build:
@@ -17,11 +17,18 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
+      # Persist the CI debug signing key between builds so in-app updates
+      # are signed by the same certificate. Do not clear this cache.
+      - name: Restore stable debug signing key
+        uses: actions/cache@v4
+        with:
+          path: ~/.android/debug.keystore
+          key: livesub-debug-keystore-v1
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
       - name: Build debug APK
-        run: gradle assembleDebug --no-daemon --stacktrace
+        run: gradle assembleDebug --no-daemon --stacktrace -PLIVESUB_VERSION_CODE=${{ github.run_number }} -PLIVESUB_VERSION_NAME=2.3.${{ github.run_number }}
       - name: Upload debug APK
         uses: actions/upload-artifact@v4
         with:
@@ -29,3 +36,12 @@ jobs:
           path: app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
           retention-days: 7
+
+      - name: Publish installable update release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: build-${{ github.run_number }}
+          name: LiveSub build ${{ github.run_number }}
+          prerelease: true
+          generate_release_notes: true
+          files: app/build/outputs/apk/debug/*.apk
