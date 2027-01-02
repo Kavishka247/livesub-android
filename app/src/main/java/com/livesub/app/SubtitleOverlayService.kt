@@ -102,8 +102,6 @@ class SubtitleOverlayService : Service() {
                 promoteToForeground(false)
                 translationRequestId++
                 pendingLocalTranslation = null
-                translationRequestId++
-                pendingLocalTranslation = null
                 sourceLocale = intent.getStringExtra(EXTRA_SOURCE) ?: "auto"
                 autoDetectSource = sourceLocale == "auto"
                 speechLanguageDetected = false
@@ -116,6 +114,8 @@ class SubtitleOverlayService : Service() {
             }
             ACTION_START_PLAYBACK -> {
                 promoteToForeground(true)
+                translationRequestId++
+                pendingLocalTranslation = null
                 sourceLocale = intent.getStringExtra(EXTRA_SOURCE) ?: "auto"
                 autoDetectSource = sourceLocale == "auto"
                 speechLanguageDetected = false
