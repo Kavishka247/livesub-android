@@ -12,6 +12,13 @@ import android.os.Bundle
 import android.provider.Settings
 import android.view.ViewGroup
 import android.widget.*
+import android.os.Build
+import android.content.pm.PackageManager
+import androidx.core.content.FileProvider
+import org.json.JSONArray
+import java.io.File
+import java.net.HttpURLConnection
+import java.net.URL
 import com.google.mlkit.common.model.DownloadConditions
 import com.google.mlkit.nl.translate.Translation
 import com.google.mlkit.nl.translate.TranslatorOptions
@@ -66,6 +73,9 @@ class MainActivity : Activity() {
     private lateinit var modelButton: Button
     private lateinit var textInput: EditText
     private lateinit var translationOutput: TextView
+    private lateinit var updateStatus: TextView
+    private lateinit var installUpdateButton: Button
+    private var downloadedUpdateFile: File? = null
     private var onlineTranslationAllowed = false
     private val settings by lazy { getSharedPreferences("livesub_settings", MODE_PRIVATE) }
     private var serverStatus: TextView? = null
@@ -154,6 +164,17 @@ class MainActivity : Activity() {
             text = "Download / prepare streaming AI model"
             setOnClickListener { downloadStreamingModel() }
         }
+        root.addView(text("App updates", 19f))
+        updateStatus = text("App update: checking is manual", 13f, 0xFFB8C7DC.toInt())
+        val checkUpdates = Button(this).apply {
+            text = "Check for app updates"
+            setOnClickListener { checkForAppUpdates() }
+        }
+        installUpdateButton = Button(this).apply {
+            text = "Install downloaded update"
+            visibility = android.view.View.GONE
+            setOnClickListener { installDownloadedUpdate() }
+        }
         root.addView(text("Text translation", 19f))
         textInput = EditText(this).apply {
             hint = "Type or paste text to translate"
@@ -212,12 +233,145 @@ class MainActivity : Activity() {
             }
         }
         status = text("Status: Ready", 14f, 0xFF8FE3B0.toInt())
-        listOf(allow, server, testServer, serverStatus!!, modelButton, modelProgress, modelStatus, textInput, translateText, choosePhoto, translationOutput, screenTranslate, startMic, startPlayback, stop, status).forEach {
+        listOf(allow, server, testServer, serverStatus!!, modelButton, modelProgress, modelStatus, updateStatus, checkUpdates, installUpdateButton, textInput, translateText, choosePhoto, translationOutput, screenTranslate, startMic, startPlayback, stop, status).forEach {
             root.addView(it, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin=dp(8) })
         }
         root.addView(text("Video-app audio mode needs Android 13 or newer and your approval of the screen/audio capture prompt. Some apps block capture, so it may not work with every video.", 13f, 0xFFD5DEEA.toInt()))
         root.addView(text("Microphone mode listens through the phone microphone. Video-app mode uses Android playback capture where allowed. Video audio mode sends audio chunks to your configured online AI server. Some apps block playback capture, so audio may not be available from every app.", 12f, 0xFFFFD18A.toInt()))
         setContentView(ScrollView(this).apply { addView(root) })
+    }
+
+    private fun checkForAppUpdates() {
+        updateStatus.text = "Checking LiveSub releases…"
+        Thread {
+            var connection: HttpURLConnection? = null
+            try {
+                connection = (URL("https://api.github.com/repos/Kavishka247/livesub-android/releases?per_page=1").openConnection() as HttpURLConnection).apply {
+                    connectTimeout = 15000
+                    readTimeout = 20000
+                    setRequestProperty("Accept", "application/vnd.github+json")
+                    setRequestProperty("User-Agent", "LiveSub-Android")
+                }
+                if (connection.responseCode !in 200..299) error("GitHub returned HTTP ${connection.responseCode}")
+                val releases = JSONArray(connection.inputStream.bufferedReader().use { it.readText() })
+                if (releases.length() == 0) error("No published LiveSub update is available yet.")
+                val release = releases.getJSONObject(0)
+                val tag = release.optString("tag_name")
+                val remoteCode = tag.removePrefix("build-").toLongOrNull()
+                    ?: error("The latest release does not contain a valid app version.")
+                val currentCode = if (Build.VERSION.SDK_INT >= 28) packageManager.getPackageInfo(packageName, 0).longVersionCode
+                    else @Suppress("DEPRECATION") packageManager.getPackageInfo(packageName, 0).versionCode.toLong()
+                val assets = release.optJSONArray("assets") ?: JSONArray()
+                var apkUrl: String? = null
+                var apkSize = 0L
+                for (i in 0 until assets.length()) {
+                    val asset = assets.getJSONObject(i)
+                    if (asset.optString("name").endsWith(".apk", ignoreCase = true)) {
+                        apkUrl = asset.optString("browser_download_url")
+                        apkSize = asset.optLong("size", 0L)
+                        break
+                    }
+                }
+                if (remoteCode <= currentCode) {
+                    runOnUiThread { updateStatus.text = "LiveSub is up to date (version code $currentCode)." }
+                } else if (apkUrl.isNullOrBlank()) {
+                    error("A newer version was found, but its APK is not attached.")
+                } else {
+                    val sizeText = if (apkSize > 0L) " (~${apkSize / (1024 * 1024)} MB)" else ""
+                    runOnUiThread {
+                        AlertDialog.Builder(this)
+                            .setTitle("LiveSub update available")
+                            .setMessage("Version ${release.optString("name", tag)} is available$sizeText. Download it now? Your downloaded AI model is stored separately from the APK and is retained during a normal in-place update.")
+                            .setPositiveButton("Download") { _, _ -> downloadAppUpdate(apkUrl!!, "LiveSub-$tag.apk") }
+                            .setNegativeButton("Later", null)
+                            .show()
+                    }
+                }
+            } catch (e: Exception) {
+                runOnUiThread { updateStatus.text = "Update check failed: ${e.message ?: "Check your internet connection"}" }
+            } finally {
+                connection?.disconnect()
+            }
+        }.start()
+    }
+
+    private fun downloadAppUpdate(downloadUrl: String, fileName: String) {
+        installUpdateButton.isEnabled = false
+        updateStatus.text = "Downloading app update…"
+        Thread {
+            var connection: HttpURLConnection? = null
+            try {
+                connection = (URL(downloadUrl).openConnection() as HttpURLConnection).apply {
+                    connectTimeout = 20000
+                    readTimeout = 120000
+                    instanceFollowRedirects = true
+                    setRequestProperty("User-Agent", "LiveSub-Android")
+                }
+                if (connection.responseCode !in 200..299) error("APK download failed (HTTP ${connection.responseCode})")
+                val total = connection.contentLengthLong
+                val folder = File(cacheDir, "updates").apply { mkdirs() }
+                val outputFile = File(folder, fileName)
+                connection.inputStream.use { input ->
+                    outputFile.outputStream().use { output ->
+                        val buffer = ByteArray(128 * 1024)
+                        var received = 0L
+                        while (true) {
+                            val count = input.read(buffer)
+                            if (count < 0) break
+                            output.write(buffer, 0, count)
+                            received += count
+                            val percent = if (total > 0L) (received * 100L / total).toInt() else -1
+                            runOnUiThread {
+                                updateStatus.text = if (percent >= 0) "Downloading app update: $percent%  •  ${received / (1024 * 1024)} MB" else "Downloaded ${received / (1024 * 1024)} MB…"
+                            }
+                        }
+                        output.flush()
+                    }
+                }
+                check(outputFile.length() > 1024L * 1024L) { "Downloaded APK is too small or incomplete." }
+                downloadedUpdateFile = outputFile
+                runOnUiThread {
+                    updateStatus.text = "Update downloaded. Tap Install downloaded update."
+                    installUpdateButton.visibility = android.view.View.VISIBLE
+                    installUpdateButton.isEnabled = true
+                }
+            } catch (e: Exception) {
+                runOnUiThread { updateStatus.text = "Update download failed: ${e.message ?: "Try again"}" }
+            } finally {
+                connection?.disconnect()
+                runOnUiThread { installUpdateButton.isEnabled = true }
+            }
+        }.start()
+    }
+
+    private fun installDownloadedUpdate() {
+        val apk = downloadedUpdateFile
+        if (apk == null || !apk.exists()) {
+            updateStatus.text = "Download an update first."
+            installUpdateButton.visibility = android.view.View.GONE
+            return
+        }
+        if (Build.VERSION.SDK_INT >= 26 && !packageManager.canRequestPackageInstalls()) {
+            AlertDialog.Builder(this)
+                .setTitle("Allow LiveSub updates")
+                .setMessage("Android requires permission to install updates downloaded by LiveSub. Allow installs for LiveSub, then tap Install downloaded update again.")
+                .setPositiveButton("Open settings") { _, _ ->
+                    startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:$packageName")))
+                }
+                .setNegativeButton("Cancel", null)
+                .show()
+            return
+        }
+        try {
+            val uri = FileProvider.getUriForFile(this, "$packageName.fileprovider", apk)
+            val intent = Intent(Intent.ACTION_VIEW).apply {
+                setDataAndType(uri, "application/vnd.android.package-archive")
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            startActivity(intent)
+        } catch (e: Exception) {
+            updateStatus.text = "Could not open Android installer: ${e.message}"
+        }
     }
 
     private fun translateText(rawText: String) {
