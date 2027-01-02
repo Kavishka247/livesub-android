@@ -8,7 +8,7 @@ import java.net.URI
 import java.net.URL
 import java.nio.charset.StandardCharsets
 import java.util.TreeMap
-import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.ArrayBlockingQueue
 import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicLong
@@ -92,11 +92,24 @@ object AudioChunkTranslationClient {
         }
     }
 
+    // Keep only one waiting audio window. If inference falls behind, discard
+    // the oldest queued window so subtitles stay close to the currently playing video.
+    private class PendingAudioRequest(
+        val onDropped: () -> Unit,
+        val work: () -> Unit
+    ) : Runnable {
+        override fun run() = work()
+    }
+
     private val requests = ThreadPoolExecutor(
         1, 1, 0L, TimeUnit.MILLISECONDS,
-        LinkedBlockingQueue<Runnable>(8),
+        ArrayBlockingQueue<Runnable>(1),
         { task -> Thread(task, "LiveSubAudioSubtitle").apply { isDaemon = true } },
-        ThreadPoolExecutor.AbortPolicy()
+        { task, executor ->
+            val oldest = executor.queue.poll()
+            if (oldest is PendingAudioRequest) oldest.onDropped()
+            if (!executor.isShutdown) executor.execute(task)
+        }
     )
 
     fun translateAudio(
@@ -111,7 +124,13 @@ object AudioChunkTranslationClient {
     ) {
         val requestId = sequence.getAndIncrement()
         try {
-            requests.execute {
+            requests.execute(PendingAudioRequest(
+                onDropped = {
+                    deliverInOrder(requestId, callback, Result.failure(
+                        IllegalStateException("Audio backlog skipped an older segment to keep subtitles live.")
+                    ))
+                },
+                work = {
                 try {
                     if (!sessionIsCurrent()) {
                         deliverInOrder(requestId, callback,
@@ -159,7 +178,8 @@ object AudioChunkTranslationClient {
                 } catch (error: Exception) {
                     deliverInOrder(requestId, callback, Result.failure(error))
                 }
-            }
+                }
+            }))
         } catch (error: Exception) {
             deliverInOrder(requestId, callback, Result.failure(error))
         }
