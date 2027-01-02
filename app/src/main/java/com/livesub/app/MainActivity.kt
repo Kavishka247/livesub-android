@@ -444,6 +444,10 @@ class MainActivity : Activity() {
     @Deprecated("Android activity result API")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == REQUEST_PHOTO) {
+            if (resultCode == RESULT_OK && data?.data != null) recognizePhoto(data.data!!)
+            return
+        }
         if (requestCode != REQUEST_PLAYBACK_CAPTURE) return
         if (resultCode != RESULT_OK || data == null) {
             status.text = "Audio capture was not approved."
