@@ -123,65 +123,65 @@ object AudioChunkTranslationClient {
         callback: (Result<AudioSubtitleResult>) -> Unit
     ) {
         val requestId = sequence.getAndIncrement()
+        val dropped = {
+            deliverInOrder(requestId, callback, Result.failure(
+                IllegalStateException("Audio backlog skipped an older segment to keep subtitles live.")
+            ))
+        }
+        val audioWork: () -> Unit = audioWork@{
+            try {
+                if (!sessionIsCurrent()) {
+                    deliverInOrder(requestId, callback,
+                        Result.failure(IllegalStateException("Audio session changed; old audio ignored.")))
+                    return@audioWork
+                }
+                val transcribeBody = JSONObject().apply {
+                    put("audio_base64", Base64.encodeToString(pcm, Base64.NO_WRAP))
+                    val selectedSource = sourceLanguageProvider()
+                    if (selectedSource.isNotBlank() && selectedSource != "auto") {
+                        put("source_language", selectedSource.substringBefore("-"))
+                    }
+                    put("recent_context", JSONArray(recentContextProvider().takeLast(3)))
+                }.toString()
+                val asr = request(endpoint, "/transcribe", apiKey, "POST", transcribeBody, 30000)
+                val transcript = asr.optString("recognized_text").trim()
+                var detected = asr.optString("source_language").trim().substringBefore("-").lowercase()
+                if (detected.isBlank()) detected = sourceLanguageProvider().substringBefore("-").lowercase()
+                if (transcript.isBlank()) {
+                    deliverInOrder(requestId, callback,
+                        Result.failure(IllegalStateException("Whisper did not detect speech in this audio chunk.")))
+                    return@audioWork
+                }
+                if (detected.isBlank() || detected == "auto" || detected == "und") {
+                    deliverInOrder(requestId, callback,
+                        Result.failure(IllegalStateException("Speech was transcribed, but its language was not detected. Select the spoken language manually and retry.")))
+                    return@audioWork
+                }
+                val translateBody = JSONObject().apply {
+                    put("text", transcript.take(1200))
+                    put("source_language", detected)
+                    put("target_language", targetLanguage.substringBefore("-"))
+                    put("recent_context", JSONArray(recentContextProvider().takeLast(3)))
+                }.toString()
+                val translated = request(endpoint, "/translate", apiKey, "POST", translateBody, 30000)
+                    .optString("translated_text").trim()
+                if (translated.isBlank()) error("Translation model returned an empty result")
+                if (!sessionIsCurrent()) {
+                    deliverInOrder(requestId, callback,
+                        Result.failure(IllegalStateException("Audio session changed; old result ignored.")))
+                } else {
+                    deliverInOrder(requestId, callback,
+                        Result.success(AudioSubtitleResult(transcript, translated, detected)))
+                }
+            } catch (error: Exception) {
+                deliverInOrder(requestId, callback, Result.failure(error))
+            }
+        }
         try {
-            requests.execute(PendingAudioRequest(
-                onDropped = {
-                    deliverInOrder(requestId, callback, Result.failure(
-                        IllegalStateException("Audio backlog skipped an older segment to keep subtitles live.")
-                    ))
-                },
-                work = work@{
-                try {
-                    if (!sessionIsCurrent()) {
-                        deliverInOrder(requestId, callback,
-                            Result.failure(IllegalStateException("Audio session changed; old audio ignored.")))
-                        return@work
-                    }
-                    val transcribeBody = JSONObject().apply {
-                        put("audio_base64", Base64.encodeToString(pcm, Base64.NO_WRAP))
-                        val selectedSource = sourceLanguageProvider()
-                        if (selectedSource.isNotBlank() && selectedSource != "auto") {
-                            put("source_language", selectedSource.substringBefore("-"))
-                        }
-                        put("recent_context", JSONArray(recentContextProvider().takeLast(3)))
-                    }.toString()
-                    val asr = request(endpoint, "/transcribe", apiKey, "POST", transcribeBody, 30000)
-                    val transcript = asr.optString("recognized_text").trim()
-                    var detected = asr.optString("source_language").trim().substringBefore("-").lowercase()
-                    if (detected.isBlank()) detected = sourceLanguageProvider().substringBefore("-").lowercase()
-                    if (transcript.isBlank()) {
-                        deliverInOrder(requestId, callback,
-                            Result.failure(IllegalStateException("Whisper did not detect speech in this audio chunk.")))
-                        return@work
-                    }
-                    if (detected.isBlank() || detected == "auto" || detected == "und") {
-                        deliverInOrder(requestId, callback,
-                            Result.failure(IllegalStateException("Speech was transcribed, but its language was not detected. Select the spoken language manually and retry.")))
-                        return@work
-                    }
-                    val translateBody = JSONObject().apply {
-                        put("text", transcript.take(1200))
-                        put("source_language", detected)
-                        put("target_language", targetLanguage.substringBefore("-"))
-                        put("recent_context", JSONArray(recentContextProvider().takeLast(3)))
-                    }.toString()
-                    val translated = request(endpoint, "/translate", apiKey, "POST", translateBody, 30000)
-                        .optString("translated_text").trim()
-                    if (translated.isBlank()) error("Translation model returned an empty result")
-                    if (!sessionIsCurrent()) {
-                        deliverInOrder(requestId, callback,
-                            Result.failure(IllegalStateException("Audio session changed; old result ignored.")))
-                    } else {
-                        deliverInOrder(requestId, callback,
-                            Result.success(AudioSubtitleResult(transcript, translated, detected)))
-                    }
-                } catch (error: Exception) {
-                    deliverInOrder(requestId, callback, Result.failure(error))
-                }
-                }
-            }))
+            requests.execute(PendingAudioRequest(onDropped = dropped, work = audioWork))
         } catch (error: Exception) {
             deliverInOrder(requestId, callback, Result.failure(error))
         }
     }
+}
 }
