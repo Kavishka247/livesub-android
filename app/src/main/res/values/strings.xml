@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="livesub_accessibility_description">LiveSub reads visible text only when you request screen translation, then shows the translation in a floating panel. Screen content is processed on this device for on-device translation.</string>
+</resources>
