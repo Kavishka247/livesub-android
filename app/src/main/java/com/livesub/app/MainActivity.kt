@@ -181,8 +181,9 @@ class MainActivity : Activity() {
             text = "Translate current phone screen"
             setOnClickListener {
                 val enabled = Settings.Secure.getString(contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES).orEmpty()
-                val component = "$packageName/.ScreenTranslationAccessibilityService"
-                if (!enabled.contains(component, ignoreCase = true)) {
+                val componentShort = "$packageName/.ScreenTranslationAccessibilityService"
+                val componentFull = "$packageName/$packageName.ScreenTranslationAccessibilityService"
+                if (!enabled.contains(componentShort, ignoreCase = true) && !enabled.contains(componentFull, ignoreCase = true)) {
                     AlertDialog.Builder(this@MainActivity)
                         .setTitle("Enable LiveSub screen translation")
                         .setMessage("Android Accessibility access is required to read visible text after you press Translate current phone screen. LiveSub reads the current screen only on your request and uses on-device translation. Enable LiveSub in Accessibility settings, then return here.")
