@@ -12,6 +12,14 @@ import android.os.Bundle
 import android.provider.Settings
 import android.view.ViewGroup
 import android.widget.*
+import com.google.mlkit.common.model.DownloadConditions
+import com.google.mlkit.nl.translate.Translation
+import com.google.mlkit.nl.translate.TranslatorOptions
+import com.google.mlkit.nl.translate.TranslateLanguage
+import com.google.mlkit.nl.languageid.LanguageIdentification
+import com.google.mlkit.vision.common.InputImage
+import com.google.mlkit.vision.text.TextRecognition
+import com.google.mlkit.vision.text.latin.TextRecognizerOptions
  
 class MainActivity : Activity() {
     private val langs = listOf(
@@ -56,6 +64,8 @@ class MainActivity : Activity() {
     private lateinit var modelProgress: ProgressBar
     private lateinit var modelStatus: TextView
     private lateinit var modelButton: Button
+    private lateinit var textInput: EditText
+    private lateinit var translationOutput: TextView
     private var onlineTranslationAllowed = false
     private val settings by lazy { getSharedPreferences("livesub_settings", MODE_PRIVATE) }
     private var serverStatus: TextView? = null
@@ -144,6 +154,29 @@ class MainActivity : Activity() {
             text = "Download / prepare streaming AI model"
             setOnClickListener { downloadStreamingModel() }
         }
+        root.addView(text("Text translation", 19f))
+        textInput = EditText(this).apply {
+            hint = "Type or paste text to translate"
+            minLines = 3
+            maxLines = 6
+            gravity = android.view.Gravity.TOP
+            setTextColor(0xFFFFFFFF.toInt())
+            setHintTextColor(0xFF9AAAC0.toInt())
+            setBackgroundColor(0xFF1B2A40.toInt())
+            setPadding(dp(12), dp(10), dp(12), dp(10))
+        }
+        translationOutput = text("Translation will appear here", 15f, 0xFF8FE3B0.toInt())
+        val translateText = Button(this).apply {
+            text = "Translate text"
+            setOnClickListener { translateText(textInput.text.toString()) }
+        }
+        val choosePhoto = Button(this).apply {
+            text = "Translate text in a photo"
+            setOnClickListener {
+                val pick = Intent(Intent.ACTION_GET_CONTENT).apply { type = "image/*" }
+                startActivityForResult(Intent.createChooser(pick, "Choose a photo"), REQUEST_PHOTO)
+            }
+        }
         val startMic = Button(this).apply {
             text = "Start using microphone"
             setOnClickListener { startMicrophoneMode() }
@@ -160,12 +193,89 @@ class MainActivity : Activity() {
             }
         }
         status = text("Status: Ready", 14f, 0xFF8FE3B0.toInt())
-        listOf(allow, server, testServer, serverStatus!!, modelButton, modelProgress, modelStatus, startMic, startPlayback, stop, status).forEach {
+        listOf(allow, server, testServer, serverStatus!!, modelButton, modelProgress, modelStatus, textInput, translateText, choosePhoto, translationOutput, startMic, startPlayback, stop, status).forEach {
             root.addView(it, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin=dp(8) })
         }
         root.addView(text("Video-app audio mode needs Android 13 or newer and your approval of the screen/audio capture prompt. Some apps block capture, so it may not work with every video.", 13f, 0xFFD5DEEA.toInt()))
         root.addView(text("Microphone mode listens through the phone microphone. Video-app mode uses Android playback capture where allowed. Video audio mode sends audio chunks to your configured online AI server. Some apps block playback capture, so audio may not be available from every app.", 12f, 0xFFFFD18A.toInt()))
         setContentView(ScrollView(this).apply { addView(root) })
+    }
+
+    private fun translateText(rawText: String) {
+        val value = rawText.trim()
+        if (value.isEmpty()) {
+            status.text = "Enter text or extract text from a photo first."
+            return
+        }
+        val targetCode = TranslateLanguage.fromLanguageTag(langs[target.selectedItemPosition].second.substringBefore("-"))
+        if (targetCode == null) {
+            status.text = "The selected target language is not supported by on-device text translation."
+            return
+        }
+        translationOutput.text = "Detecting language and preparing translation model…"
+        val sourceTag = sourceOptions[source.selectedItemPosition].second
+        val identify = { detectedTag: String ->
+            val sourceCode = TranslateLanguage.fromLanguageTag(detectedTag.substringBefore("-"))
+            if (sourceCode == null) {
+                runOnUiThread { translationOutput.text = "This source language is not supported by the on-device translation model." }
+            } else if (sourceCode == targetCode) {
+                runOnUiThread { translationOutput.text = value }
+            } else {
+                val translator = Translation.getClient(
+                    TranslatorOptions.Builder().setSourceLanguage(sourceCode).setTargetLanguage(targetCode).build()
+                )
+                translator.downloadModelIfNeeded(DownloadConditions.Builder().build())
+                    .addOnSuccessListener {
+                        translator.translate(value)
+                            .addOnSuccessListener { result ->
+                                runOnUiThread { translationOutput.text = result }
+                                translator.close()
+                            }
+                            .addOnFailureListener { error ->
+                                runOnUiThread { translationOutput.text = "Translation failed: ${error.message}" }
+                                translator.close()
+                            }
+                    }
+                    .addOnFailureListener { error ->
+                        runOnUiThread { translationOutput.text = "Language model download failed: ${error.message}" }
+                        translator.close()
+                    }
+            }
+        }
+        if (sourceTag == "auto") {
+            LanguageIdentification.getClient().identifyLanguage(value)
+                .addOnSuccessListener { code ->
+                    if (code == "und") runOnUiThread { translationOutput.text = "Could not detect the source language. Select it manually." }
+                    else identify(code)
+                }
+                .addOnFailureListener { error -> runOnUiThread { translationOutput.text = "Language detection failed: ${error.message}" } }
+        } else identify(sourceTag)
+    }
+
+    private fun recognizePhoto(uri: Uri) {
+        status.text = "Reading text from photo…"
+        try {
+            val image = InputImage.fromFilePath(this, uri)
+            val recognizer = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
+            recognizer.process(image)
+                .addOnSuccessListener { result ->
+                    recognizer.close()
+                    val extracted = result.text.trim()
+                    if (extracted.isEmpty()) {
+                        status.text = "No readable text found in this photo."
+                    } else {
+                        textInput.setText(extracted)
+                        status.text = "Photo text extracted. Translating…"
+                        translateText(extracted)
+                    }
+                }
+                .addOnFailureListener { error ->
+                    recognizer.close()
+                    status.text = "Photo text recognition failed: ${error.message}"
+                }
+        } catch (error: Exception) {
+            status.text = "Could not open photo: ${error.message}"
+        }
     }
 
     private fun downloadStreamingModel() {
@@ -330,6 +440,6 @@ class MainActivity : Activity() {
     }
 
     companion object {
-        private const val REQUEST_PLAYBACK_CAPTURE = 12
+        private const val REQUEST_PLAYBACK_CAPTURE = 12\n        private const val REQUEST_PHOTO = 13
     }
 }
