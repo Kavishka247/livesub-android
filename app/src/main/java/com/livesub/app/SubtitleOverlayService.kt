@@ -778,13 +778,22 @@ class SubtitleOverlayService : Service() {
                             contextMemory.remember(phrase, translated)
                             showText(SubtitleContextMemory.formatForOverlay(translated))
                         }
-                    }.onFailure {
+                    }.onFailure { error ->
                         if (requestId == translationRequestId) {
-                            translateWithOnDeviceModel(phrase, sourceTag, requestId)
+                            val localTarget = TranslateLanguage.fromLanguageTag(targetLocale.substringBefore("-"))
+                            if (localTarget == null) {
+                                showText("LiveSub AI translation failed: ${error.message ?: "server unavailable"}. Check the AI server and API key.")
+                            } else {
+                                translateWithOnDeviceModel(phrase, sourceTag, requestId)
+                            }
                         }
                     }
                 }
             }
+            return
+        }
+        if (TranslateLanguage.fromLanguageTag(targetLocale.substringBefore("-")) == null) {
+            showText("This target language needs the LiveSub AI server. Configure its HTTPS address and API key in settings.")
             return
         }
         translateWithOnDeviceModel(phrase, sourceTag, requestId)
