@@ -773,13 +773,20 @@ class SubtitleOverlayService : Service() {
         val apiKey = preferences.getString("translation_api_key", "").orEmpty()
         if (endpoint.isNotEmpty() && apiKey.isNotBlank()) {
             if (!hasDisplayedSubtitle) showText("Listening… waiting for translated subtitles")
-            SelfHostedTranslationClient.translate(
+            SelfHostedTranslationClient.translateStreaming(
                 endpoint,
                 apiKey,
                 phrase,
                 targetLocale,
                 sourceTag,
-                contextMemory.recentSourceDialogue()
+                contextMemory.recentSourceDialogue(),
+                { partial ->
+                    mainHandler.post {
+                        if (requestId == translationRequestId) {
+                            showTranslation(SubtitleContextMemory.formatForOverlay(partial))
+                        }
+                    }
+                }
             ) { result ->
                 mainHandler.post {
                     result.onSuccess { translated ->
