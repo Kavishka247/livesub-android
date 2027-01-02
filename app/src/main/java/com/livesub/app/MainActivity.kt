@@ -462,6 +462,7 @@ class MainActivity : Activity() {
     }
 
     companion object {
-        private const val REQUEST_PLAYBACK_CAPTURE = 12\n        private const val REQUEST_PHOTO = 13
+        private const val REQUEST_PLAYBACK_CAPTURE = 12
+        private const val REQUEST_PHOTO = 13
     }
 }
