@@ -22,6 +22,21 @@ android {
         versionName = providers.gradleProperty("LIVESUB_VERSION_NAME").orElse("2.2").get()
     }
 
+    signingConfigs {
+        create("ciDebug") {
+            storeFile = rootProject.file(".ci/livesub-debug.keystore")
+            storePassword = "livesub-ci"
+            keyAlias = "livesub"
+            keyPassword = "livesub-ci"
+        }
+    }
+
+    buildTypes {
+        getByName("debug") {
+            signingConfig = signingConfigs.getByName("ciDebug")
+        }
+    }
+
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
