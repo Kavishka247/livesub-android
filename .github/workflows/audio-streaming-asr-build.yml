@@ -8,6 +8,10 @@ on:
 permissions:
   contents: write
 
+concurrency:
+  group: livesub-android-release-build
+  cancel-in-progress: true
+
 jobs:
   android-build:
     runs-on: ubuntu-latest
