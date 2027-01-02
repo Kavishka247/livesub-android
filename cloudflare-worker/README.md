@@ -1,42 +1,39 @@
-# LiveSub Cloudflare Worker — two-stage speech pipeline
+# LiveSub Cloudflare Worker — streaming subtitles
 
-This Worker provides LiveSub's free-tier cloud inference path:
+This Worker provides LiveSub's cloud inference path:
 
-1. **Speech recognition:** `@cf/openai/whisper-large-v3-turbo` transcribes each 16 kHz mono PCM playback chunk.
-2. **Language detection:** the Android app uses ML Kit Language ID on the recognized text when the source language is set to automatic.
-3. **Text translation:** `@cf/meta/m2m100-1.2b` translates the recognized text into the selected target language.
-
-The Worker wraps raw PCM in a WAV container before calling Whisper. Audio is sent only for the active subtitle session; this Worker does not intentionally store audio.
+1. **Speech recognition fallback:** `@cf/openai/whisper-large-v3-turbo` transcribes 16 kHz mono PCM playback chunks for source languages not handled by the on-device streaming recognizer.
+2. **On-device streaming speech recognition:** LiveSub uses the sherpa-onnx Nemotron 3.5 ASR streaming model for 32 transcription-ready and broad-coverage language codes. This runs locally after the one-time model download.
+3. **Translation:** `@cf/zai-org/glm-4.7-flash` translates dialogue with recent context and an optional glossary.
+4. **Incremental subtitle rendering:** `POST /translate-stream` returns model tokens as Server-Sent Events. The Android overlay updates as translation text arrives, while ignoring stale results from older partial speech hypotheses.
 
 ## API
 
-- `GET /health` — authenticated readiness check; reports both model IDs.
+- `GET /health` — authenticated readiness check; reports model IDs.
 - `POST /transcribe` — authenticated. Accepts `audio_base64` (raw 16 kHz mono PCM), optional `source_language`, and `recent_context`. Returns `recognized_text`.
-- `POST /translate` — authenticated. Accepts `text`, detected `source_language`, `target_language`, and `recent_context`. Returns `translated_text`.
+- `POST /translate` — authenticated JSON translation response.
+- `POST /translate-stream` — authenticated SSE translation response. Each event streams incremental model output; the final translated text is assembled by the Android client.
 
-## Limits and quality
+## Quality and runtime limits
 
-- Workers AI Free has a daily inference allowance (currently 10,000 Neurons/day); it is not unlimited. When exhausted, inference requests can fail until the daily reset. Check current provider limits and pricing before public release.
-- Whisper is a batch ASR model, not a true continuous WebSocket streaming recognizer. Current Android capture sends short chunks, so there can still be a few seconds of delay and chunk-boundary errors.
-- M2M100 is a multilingual translation model, not a dialogue-aware LLM or human subtitle editor. It does not guarantee film-level translation, preserve every idiom, or support every possible language pair equally.
-- Context is supplied as a Whisper recognition hint. The current M2M100 adapter does not yet perform context-aware subtitle rewriting.
-- Validate every intended source/target language pair, accents, fast dialogue, names, music, overlapping speakers, timing and omissions before claiming production quality.
-- Free-tier quota and model availability can change. Do not promise unlimited service or use this prototype as a guaranteed public multi-user backend.
+- The local streaming recognizer has 560 ms model chunks and is supported for its documented language tiers only. Other source languages use the cloud Whisper chunk fallback, which is not true continuous streaming and may be slower.
+- GLM-4.7-Flash supports multilingual generation, but it is a general-purpose model, not a dedicated human subtitle editor. Validate each source/target pair with real dialogue before claiming professional quality.
+- Workers AI usage is subject to account quotas and pricing. It is not guaranteed unlimited or permanently free; when limits are reached, requests can fail until quota resets or billing is enabled.
+- Translation output streams as the model generates it. Streaming reduces perceived wait but cannot make the model know words that the speech recognizer has not heard yet.
+- Context helps preserve names and continuity, but the system cannot guarantee film-level accuracy. Test accents, fast speech, music, overlapping speakers, idioms, negation and names.
 
 ## Secrets
 
-Set a private secret named `LIVESUB_API_KEY` in Cloudflare and use the same value in LiveSub's server settings. Never commit or paste the key into chat, source files or APK build configuration.
+Set a private secret named `LIVESUB_API_KEY` in Cloudflare and enter the same value in LiveSub's **Configure LiveSub AI server** settings. Never commit or paste the key into chat, source files or APK build configuration.
 
 ## Deploy
 
-The repository's GitHub Actions workflow deploys this folder to the Worker after changes reach `main`. It requires the GitHub repository secrets `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID` and `LIVESUB_API_KEY`.
+The repository's GitHub Actions workflow deploys this folder to the Worker after changes reach `main`. It requires repository secrets `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID` and `LIVESUB_API_KEY`.
 
-The Worker name is `livesub-translation`; the current default app URL is:
-
+Worker URL:
 `https://livesub-translation.kavishkaakalanka274.workers.dev`
 
-## Official references
+## References
 
-- Whisper model: https://developers.cloudflare.com/workers-ai/models/whisper-large-v3-turbo/
-- M2M100 model: https://developers.cloudflare.com/workers-ai/models/m2m100-1.2b/
-- Workers AI pricing: https://developers.cloudflare.com/workers-ai/platform/pricing/
+- [Nemotron 3.5 streaming ASR documentation](https://k2-fsa.github.io/sherpa/onnx/nemo/nemotron-streaming.html)
+- [Cloudflare GLM-4.7-Flash model documentation](https://developers.cloudflare.com/workers-ai/models/glm-4.7-flash/)
