@@ -53,6 +53,9 @@ class MainActivity : Activity() {
     private lateinit var source: Spinner
     private val sourceOptions by lazy { listOf("Auto detect" to "auto") + langs }
     private lateinit var status: TextView
+    private lateinit var modelProgress: ProgressBar
+    private lateinit var modelStatus: TextView
+    private lateinit var modelButton: Button
     private var onlineTranslationAllowed = false
     private val settings by lazy { getSharedPreferences("livesub_settings", MODE_PRIVATE) }
     private var serverStatus: TextView? = null
@@ -132,6 +135,15 @@ class MainActivity : Activity() {
                 }
             }
         }
+        modelStatus = text("AI model: Not downloaded (about 682 MB)", 13f, 0xFFB8C7DC.toInt())
+        modelProgress = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
+            max = 100
+            progress = 0
+        }
+        modelButton = Button(this).apply {
+            text = "Download / prepare streaming AI model"
+            setOnClickListener { downloadStreamingModel() }
+        }
         val startMic = Button(this).apply {
             text = "Start using microphone"
             setOnClickListener { startMicrophoneMode() }
@@ -148,12 +160,51 @@ class MainActivity : Activity() {
             }
         }
         status = text("Status: Ready", 14f, 0xFF8FE3B0.toInt())
-        listOf(allow, server, testServer, serverStatus!!, startMic, startPlayback, stop, status).forEach {
+        listOf(allow, server, testServer, serverStatus!!, modelButton, modelProgress, modelStatus, startMic, startPlayback, stop, status).forEach {
             root.addView(it, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin=dp(8) })
         }
         root.addView(text("Video-app audio mode needs Android 13 or newer and your approval of the screen/audio capture prompt. Some apps block capture, so it may not work with every video.", 13f, 0xFFD5DEEA.toInt()))
         root.addView(text("Microphone mode listens through the phone microphone. Video-app mode uses Android playback capture where allowed. Video audio mode sends audio chunks to your configured online AI server. Some apps block playback capture, so audio may not be available from every app.", 12f, 0xFFFFD18A.toInt()))
         setContentView(ScrollView(this).apply { addView(root) })
+    }
+
+    private fun downloadStreamingModel() {
+        val locale = sourceOptions[source.selectedItemPosition].second
+        if (!StreamingMultilingualAsr.supports(locale)) {
+            modelStatus.text = "This language is not supported by the downloaded streaming model."
+            return
+        }
+        modelButton.isEnabled = false
+        modelProgress.progress = 0
+        modelStatus.text = "Preparing the streaming model…"
+        Thread {
+            val asr = StreamingMultilingualAsr(this, locale)
+            try {
+                asr.prepare(
+                    onStatus = { message -> runOnUiThread { modelStatus.text = message } },
+                    onProgress = { downloaded, total ->
+                        val percent = if (total <= 0L) 0 else ((downloaded * 100L) / total).toInt()
+                        val downloadedMb = downloaded / (1024L * 1024L)
+                        val totalMb = total / (1024L * 1024L)
+                        runOnUiThread {
+                            modelProgress.progress = percent.coerceIn(0, 100)
+                            modelStatus.text = "AI model download: $percent%  •  $downloadedMb / $totalMb MB"
+                        }
+                    }
+                )
+                runOnUiThread {
+                    modelProgress.progress = 100
+                    modelStatus.text = "Streaming AI model ready. It stays on this phone during normal app updates."
+                }
+            } catch (e: Exception) {
+                runOnUiThread {
+                    modelStatus.text = "Model setup failed: ${e.message ?: "Check internet and storage"}"
+                }
+            } finally {
+                asr.close()
+                runOnUiThread { modelButton.isEnabled = true }
+            }
+        }.start()
     }
 
     private fun ensurePermissionsAndOverlay(): Boolean {
