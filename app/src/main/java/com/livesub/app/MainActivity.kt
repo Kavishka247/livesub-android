@@ -17,6 +17,7 @@ import org.json.JSONArray
 import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
+import java.security.MessageDigest
 import com.google.mlkit.common.model.DownloadConditions
 import com.google.mlkit.nl.translate.Translation
 import com.google.mlkit.nl.translate.TranslatorOptions
@@ -271,11 +272,13 @@ class MainActivity : Activity() {
                 val assets = release.optJSONArray("assets") ?: JSONArray()
                 var apkUrl: String? = null
                 var apkSize = 0L
+                var apkDigest: String? = null
                 for (i in 0 until assets.length()) {
                     val asset = assets.getJSONObject(i)
                     if (asset.optString("name").endsWith(".apk", ignoreCase = true)) {
                         apkUrl = asset.optString("browser_download_url")
                         apkSize = asset.optLong("size", 0L)
+                        apkDigest = asset.optString("digest").removePrefix("sha256:").takeIf { it.length == 64 }
                         break
                     }
                 }
@@ -289,7 +292,7 @@ class MainActivity : Activity() {
                         AlertDialog.Builder(this)
                             .setTitle("LiveSub update available")
                             .setMessage("Version ${release.optString("name", tag)} is available$sizeText. Download it now? Your downloaded AI model is stored separately from the APK and is retained during a normal in-place update.")
-                            .setPositiveButton("Download") { _, _ -> downloadAppUpdate(apkUrl!!, "LiveSub-$tag.apk") }
+                            .setPositiveButton("Download") { _, _ -> downloadAppUpdate(apkUrl!!, "LiveSub-$tag.apk", apkDigest) }
                             .setNegativeButton("Later", null)
                             .show()
                     }
@@ -302,7 +305,7 @@ class MainActivity : Activity() {
         }.start()
     }
 
-    private fun downloadAppUpdate(downloadUrl: String, fileName: String) {
+    private fun downloadAppUpdate(downloadUrl: String, fileName: String, expectedSha256: String?) {
         installUpdateButton.isEnabled = false
         updateStatus.text = "Downloading app update…"
         Thread {
@@ -336,6 +339,19 @@ class MainActivity : Activity() {
                     }
                 }
                 check(outputFile.length() > 1024L * 1024L) { "Downloaded APK is too small or incomplete." }
+                if (!expectedSha256.isNullOrBlank()) {
+                    val digest = MessageDigest.getInstance("SHA-256")
+                    outputFile.inputStream().use { input ->
+                        val buffer = ByteArray(128 * 1024)
+                        while (true) {
+                            val count = input.read(buffer)
+                            if (count < 0) break
+                            digest.update(buffer, 0, count)
+                        }
+                    }
+                    val actual = digest.digest().joinToString("") { (it.toInt() and 0xff).toString(16).padStart(2, '0') }
+                    check(actual.equals(expectedSha256, ignoreCase = true)) { "APK integrity check failed. Please download it again." }
+                }
                 downloadedUpdateFile = outputFile
                 runOnUiThread {
                     updateStatus.text = "Update downloaded. Tap Install downloaded update."
