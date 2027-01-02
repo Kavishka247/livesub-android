@@ -1,0 +1,73 @@
+name: LiveSub streaming ASR Android build
+
+on:
+  push:
+    branches: [ audio-streaming-asr, complete-app-progress-update ]
+    paths-ignore:
+      - '.github/workflows/audio-streaming-asr-build.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: livesub-android-release-build
+  cancel-in-progress: true
+
+jobs:
+  worker-validation:
+    name: Validate Cloudflare streaming translation Worker
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Bundle Worker without deploying
+        working-directory: cloudflare-worker
+        run: npx --yes wrangler@4 deploy --dry-run --outdir /tmp/livesub-worker-dry-run
+
+  android-build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      # Persist the CI debug signing key between builds so in-app updates
+      # are signed by the same certificate. Do not clear this cache.
+      - name: Restore stable debug signing key
+        id: signing-key-cache
+        uses: actions/cache@v4
+        with:
+          path: .ci/livesub-debug.keystore
+          key: livesub-ci-signing-key-v1
+      - name: Verify stable signing key is available
+        run: |
+          if [ ! -s .ci/livesub-debug.keystore ]; then
+            echo "ERROR: The existing LiveSub signing key cache is missing. Refusing to generate a new key because that would make updates incompatible with already-installed apps."
+            exit 1
+          fi
+          keytool -list -keystore .ci/livesub-debug.keystore -storepass livesub-ci -alias livesub
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+      - name: Build debug APK
+        run: gradle assembleDebug --no-daemon --stacktrace -PLIVESUB_VERSION_CODE=${{ github.run_number }} -PLIVESUB_VERSION_NAME=2.3.${{ github.run_number }}
+      - name: Upload debug APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: LiveSub-debug-apk
+          path: app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
+          retention-days: 7
+
+      - name: Publish installable update release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: build-${{ github.run_number }}
+          name: LiveSub build ${{ github.run_number }}
+          prerelease: true
+          generate_release_notes: true
+          files: app/build/outputs/apk/debug/*.apk

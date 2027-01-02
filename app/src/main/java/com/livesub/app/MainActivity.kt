@@ -12,6 +12,20 @@ import android.os.Bundle
 import android.provider.Settings
 import android.view.ViewGroup
 import android.widget.*
+import androidx.core.content.FileProvider
+import org.json.JSONArray
+import java.io.File
+import java.net.HttpURLConnection
+import java.net.URL
+import java.security.MessageDigest
+import com.google.mlkit.common.model.DownloadConditions
+import com.google.mlkit.nl.translate.Translation
+import com.google.mlkit.nl.translate.TranslatorOptions
+import com.google.mlkit.nl.translate.TranslateLanguage
+import com.google.mlkit.nl.languageid.LanguageIdentification
+import com.google.mlkit.vision.common.InputImage
+import com.google.mlkit.vision.text.TextRecognition
+import com.google.mlkit.vision.text.latin.TextRecognizerOptions
  
 class MainActivity : Activity() {
     private val langs = listOf(
@@ -53,6 +67,14 @@ class MainActivity : Activity() {
     private lateinit var source: Spinner
     private val sourceOptions by lazy { listOf("Auto detect" to "auto") + langs }
     private lateinit var status: TextView
+    private lateinit var modelProgress: ProgressBar
+    private lateinit var modelStatus: TextView
+    private lateinit var modelButton: Button
+    private lateinit var textInput: EditText
+    private lateinit var translationOutput: TextView
+    private lateinit var updateStatus: TextView
+    private lateinit var installUpdateButton: Button
+    private var downloadedUpdateFile: File? = null
     private var onlineTranslationAllowed = false
     private val settings by lazy { getSharedPreferences("livesub_settings", MODE_PRIVATE) }
     private var serverStatus: TextView? = null
@@ -132,6 +154,68 @@ class MainActivity : Activity() {
                 }
             }
         }
+        modelStatus = text("AI model: Not downloaded (about 682 MB)", 13f, 0xFFB8C7DC.toInt())
+        modelProgress = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
+            max = 100
+            progress = 0
+        }
+        modelButton = Button(this).apply {
+            text = "Download / prepare streaming AI model"
+            setOnClickListener { downloadStreamingModel() }
+        }
+        root.addView(text("App updates", 19f))
+        updateStatus = text("App update: checking is manual", 13f, 0xFFB8C7DC.toInt())
+        val checkUpdates = Button(this).apply {
+            text = "Check for app updates"
+            setOnClickListener { checkForAppUpdates() }
+        }
+        installUpdateButton = Button(this).apply {
+            text = "Install downloaded update"
+            visibility = android.view.View.GONE
+            setOnClickListener { installDownloadedUpdate() }
+        }
+        root.addView(text("Text translation", 19f))
+        textInput = EditText(this).apply {
+            hint = "Type or paste text to translate"
+            minLines = 3
+            maxLines = 6
+            gravity = android.view.Gravity.TOP
+            setTextColor(0xFFFFFFFF.toInt())
+            setHintTextColor(0xFF9AAAC0.toInt())
+            setBackgroundColor(0xFF1B2A40.toInt())
+            setPadding(dp(12), dp(10), dp(12), dp(10))
+        }
+        translationOutput = text("Translation will appear here", 15f, 0xFF8FE3B0.toInt())
+        val translateText = Button(this).apply {
+            text = "Translate text"
+            setOnClickListener { translateText(textInput.text.toString()) }
+        }
+        val choosePhoto = Button(this).apply {
+            text = "Translate text in a photo"
+            setOnClickListener {
+                val pick = Intent(Intent.ACTION_GET_CONTENT).apply { type = "image/*" }
+                startActivityForResult(Intent.createChooser(pick, "Choose a photo"), REQUEST_PHOTO)
+            }
+        }
+        val screenTranslate = Button(this).apply {
+            text = "Translate current phone screen"
+            setOnClickListener {
+                val enabled = Settings.Secure.getString(contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES).orEmpty()
+                val componentShort = "$packageName/.ScreenTranslationAccessibilityService"
+                val componentFull = "$packageName/$packageName.ScreenTranslationAccessibilityService"
+                if (!enabled.contains(componentShort, ignoreCase = true) && !enabled.contains(componentFull, ignoreCase = true)) {
+                    AlertDialog.Builder(this@MainActivity)
+                        .setTitle("Enable LiveSub screen translation")
+                        .setMessage("Android Accessibility access is required to read visible text after you press Translate current phone screen. LiveSub reads the current screen only on your request and uses on-device translation. Enable LiveSub in Accessibility settings, then return here.")
+                        .setPositiveButton("Open settings") { _, _ -> startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
+                        .setNegativeButton("Cancel", null)
+                        .show()
+                } else {
+                    sendBroadcast(Intent(ScreenTranslationAccessibilityService.ACTION_TRANSLATE_SCREEN).setPackage(packageName))
+                    status.text = "Reading and translating the current screen…"
+                }
+            }
+        }
         val startMic = Button(this).apply {
             text = "Start using microphone"
             setOnClickListener { startMicrophoneMode() }
@@ -148,12 +232,285 @@ class MainActivity : Activity() {
             }
         }
         status = text("Status: Ready", 14f, 0xFF8FE3B0.toInt())
-        listOf(allow, server, testServer, serverStatus!!, startMic, startPlayback, stop, status).forEach {
+        listOf(allow, server, testServer, serverStatus!!, modelButton, modelProgress, modelStatus, updateStatus, checkUpdates, installUpdateButton, textInput, translateText, choosePhoto, translationOutput, screenTranslate, startMic, startPlayback, stop, status).forEach {
             root.addView(it, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin=dp(8) })
         }
         root.addView(text("Video-app audio mode needs Android 13 or newer and your approval of the screen/audio capture prompt. Some apps block capture, so it may not work with every video.", 13f, 0xFFD5DEEA.toInt()))
         root.addView(text("Microphone mode listens through the phone microphone. Video-app mode uses Android playback capture where allowed. Video audio mode sends audio chunks to your configured online AI server. Some apps block playback capture, so audio may not be available from every app.", 12f, 0xFFFFD18A.toInt()))
         setContentView(ScrollView(this).apply { addView(root) })
+    }
+
+    private fun checkForAppUpdates() {
+        updateStatus.text = "Checking LiveSub releases…"
+        Thread {
+            var connection: HttpURLConnection? = null
+            try {
+                connection = (URL("https://api.github.com/repos/Kavishka247/livesub-android/releases?per_page=30").openConnection() as HttpURLConnection).apply {
+                    connectTimeout = 15000
+                    readTimeout = 20000
+                    setRequestProperty("Accept", "application/vnd.github+json")
+                    setRequestProperty("User-Agent", "LiveSub-Android")
+                }
+                if (connection.responseCode !in 200..299) error("GitHub returned HTTP ${connection.responseCode}")
+                val releases = JSONArray(connection.inputStream.bufferedReader().use { it.readText() })
+                if (releases.length() == 0) error("No published LiveSub update is available yet.")
+                var selectedRelease: org.json.JSONObject? = null
+                var remoteCode = -1L
+                for (i in 0 until releases.length()) {
+                    val candidate = releases.getJSONObject(i)
+                    val candidateCode = candidate.optString("tag_name").removePrefix("build-").toLongOrNull() ?: continue
+                    if (candidateCode > remoteCode) {
+                        remoteCode = candidateCode
+                        selectedRelease = candidate
+                    }
+                }
+                val release = selectedRelease ?: error("No valid LiveSub app release was found.")
+                val tag = release.optString("tag_name")
+                @Suppress("DEPRECATION")
+                val currentInfo = packageManager.getPackageInfo(packageName, 0)
+                val currentCode = if (Build.VERSION.SDK_INT >= 28) currentInfo.longVersionCode else currentInfo.versionCode.toLong()
+                val assets = release.optJSONArray("assets") ?: JSONArray()
+                var apkUrl: String? = null
+                var apkSize = 0L
+                var apkDigest: String? = null
+                for (i in 0 until assets.length()) {
+                    val asset = assets.getJSONObject(i)
+                    if (asset.optString("name").endsWith(".apk", ignoreCase = true)) {
+                        apkUrl = asset.optString("browser_download_url")
+                        apkSize = asset.optLong("size", 0L)
+                        apkDigest = asset.optString("digest").removePrefix("sha256:").takeIf { it.length == 64 }
+                        break
+                    }
+                }
+                if (remoteCode <= currentCode) {
+                    runOnUiThread { updateStatus.text = "LiveSub is up to date (version code $currentCode)." }
+                } else if (apkUrl.isNullOrBlank()) {
+                    error("A newer version was found, but its APK is not attached.")
+                } else {
+                    val sizeText = if (apkSize > 0L) " (~${apkSize / (1024 * 1024)} MB)" else ""
+                    runOnUiThread {
+                        AlertDialog.Builder(this)
+                            .setTitle("LiveSub update available")
+                            .setMessage("Version ${release.optString("name", tag)} is available$sizeText. Download it now? Your downloaded AI model is stored separately from the APK and is retained during a normal in-place update.")
+                            .setPositiveButton("Download") { _, _ -> downloadAppUpdate(apkUrl!!, "LiveSub-$tag.apk", apkDigest) }
+                            .setNegativeButton("Later", null)
+                            .show()
+                    }
+                }
+            } catch (e: Exception) {
+                runOnUiThread { updateStatus.text = "Update check failed: ${e.message ?: "Check your internet connection"}" }
+            } finally {
+                connection?.disconnect()
+            }
+        }.start()
+    }
+
+    private fun downloadAppUpdate(downloadUrl: String, fileName: String, expectedSha256: String?) {
+        installUpdateButton.isEnabled = false
+        updateStatus.text = "Downloading app update…"
+        Thread {
+            var connection: HttpURLConnection? = null
+            try {
+                connection = (URL(downloadUrl).openConnection() as HttpURLConnection).apply {
+                    connectTimeout = 20000
+                    readTimeout = 120000
+                    instanceFollowRedirects = true
+                    setRequestProperty("User-Agent", "LiveSub-Android")
+                }
+                if (connection.responseCode !in 200..299) error("APK download failed (HTTP ${connection.responseCode})")
+                val total = connection.contentLengthLong
+                val folder = File(cacheDir, "updates").apply { mkdirs() }
+                val outputFile = File(folder, fileName)
+                connection.inputStream.use { input ->
+                    outputFile.outputStream().use { output ->
+                        val buffer = ByteArray(128 * 1024)
+                        var received = 0L
+                        while (true) {
+                            val count = input.read(buffer)
+                            if (count < 0) break
+                            output.write(buffer, 0, count)
+                            received += count
+                            val percent = if (total > 0L) (received * 100L / total).toInt() else -1
+                            runOnUiThread {
+                                updateStatus.text = if (percent >= 0) "Downloading app update: $percent%  •  ${received / (1024 * 1024)} MB" else "Downloaded ${received / (1024 * 1024)} MB…"
+                            }
+                        }
+                        output.flush()
+                    }
+                }
+                check(outputFile.length() > 1024L * 1024L) { "Downloaded APK is too small or incomplete." }
+                if (!expectedSha256.isNullOrBlank()) {
+                    val digest = MessageDigest.getInstance("SHA-256")
+                    outputFile.inputStream().use { input ->
+                        val buffer = ByteArray(128 * 1024)
+                        while (true) {
+                            val count = input.read(buffer)
+                            if (count < 0) break
+                            digest.update(buffer, 0, count)
+                        }
+                    }
+                    val actual = digest.digest().joinToString("") { (it.toInt() and 0xff).toString(16).padStart(2, '0') }
+                    check(actual.equals(expectedSha256, ignoreCase = true)) { "APK integrity check failed. Please download it again." }
+                }
+                downloadedUpdateFile = outputFile
+                runOnUiThread {
+                    updateStatus.text = "Update downloaded. Tap Install downloaded update."
+                    installUpdateButton.visibility = android.view.View.VISIBLE
+                    installUpdateButton.isEnabled = true
+                }
+            } catch (e: Exception) {
+                runOnUiThread { updateStatus.text = "Update download failed: ${e.message ?: "Try again"}" }
+            } finally {
+                connection?.disconnect()
+                runOnUiThread { installUpdateButton.isEnabled = true }
+            }
+        }.start()
+    }
+
+    private fun installDownloadedUpdate() {
+        val apk = downloadedUpdateFile
+        if (apk == null || !apk.exists()) {
+            updateStatus.text = "Download an update first."
+            installUpdateButton.visibility = android.view.View.GONE
+            return
+        }
+        if (Build.VERSION.SDK_INT >= 26 && !packageManager.canRequestPackageInstalls()) {
+            AlertDialog.Builder(this)
+                .setTitle("Allow LiveSub updates")
+                .setMessage("Android requires permission to install updates downloaded by LiveSub. Allow installs for LiveSub, then tap Install downloaded update again.")
+                .setPositiveButton("Open settings") { _, _ ->
+                    startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:$packageName")))
+                }
+                .setNegativeButton("Cancel", null)
+                .show()
+            return
+        }
+        try {
+            val uri = FileProvider.getUriForFile(this, "$packageName.fileprovider", apk)
+            val intent = Intent(Intent.ACTION_VIEW).apply {
+                setDataAndType(uri, "application/vnd.android.package-archive")
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            startActivity(intent)
+        } catch (e: Exception) {
+            updateStatus.text = "Could not open Android installer: ${e.message}"
+        }
+    }
+
+    private fun translateText(rawText: String) {
+        val value = rawText.trim()
+        if (value.isEmpty()) {
+            status.text = "Enter text or extract text from a photo first."
+            return
+        }
+        val targetCode = TranslateLanguage.fromLanguageTag(langs[target.selectedItemPosition].second.substringBefore("-"))
+        if (targetCode == null) {
+            status.text = "The selected target language is not supported by on-device text translation."
+            return
+        }
+        translationOutput.text = "Detecting language and preparing translation model…"
+        val sourceTag = sourceOptions[source.selectedItemPosition].second
+        val identify = { detectedTag: String ->
+            val sourceCode = TranslateLanguage.fromLanguageTag(detectedTag.substringBefore("-"))
+            if (sourceCode == null) {
+                runOnUiThread { translationOutput.text = "This source language is not supported by the on-device translation model." }
+            } else if (sourceCode == targetCode) {
+                runOnUiThread { translationOutput.text = value }
+            } else {
+                val translator = Translation.getClient(
+                    TranslatorOptions.Builder().setSourceLanguage(sourceCode).setTargetLanguage(targetCode).build()
+                )
+                translator.downloadModelIfNeeded(DownloadConditions.Builder().build())
+                    .addOnSuccessListener {
+                        translator.translate(value)
+                            .addOnSuccessListener { result ->
+                                runOnUiThread { translationOutput.text = result }
+                                translator.close()
+                            }
+                            .addOnFailureListener { error ->
+                                runOnUiThread { translationOutput.text = "Translation failed: ${error.message}" }
+                                translator.close()
+                            }
+                    }
+                    .addOnFailureListener { error ->
+                        runOnUiThread { translationOutput.text = "Language model download failed: ${error.message}" }
+                        translator.close()
+                    }
+            }
+        }
+        if (sourceTag == "auto") {
+            LanguageIdentification.getClient().identifyLanguage(value)
+                .addOnSuccessListener { code ->
+                    if (code == "und") runOnUiThread { translationOutput.text = "Could not detect the source language. Select it manually." }
+                    else identify(code)
+                }
+                .addOnFailureListener { error -> runOnUiThread { translationOutput.text = "Language detection failed: ${error.message}" } }
+        } else identify(sourceTag)
+    }
+
+    private fun recognizePhoto(uri: Uri) {
+        status.text = "Reading text from photo…"
+        try {
+            val image = InputImage.fromFilePath(this, uri)
+            val recognizer = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
+            recognizer.process(image)
+                .addOnSuccessListener { result ->
+                    recognizer.close()
+                    val extracted = result.text.trim()
+                    if (extracted.isEmpty()) {
+                        status.text = "No readable text found in this photo."
+                    } else {
+                        textInput.setText(extracted)
+                        status.text = "Photo text extracted. Translating…"
+                        translateText(extracted)
+                    }
+                }
+                .addOnFailureListener { error ->
+                    recognizer.close()
+                    status.text = "Photo text recognition failed: ${error.message}"
+                }
+        } catch (error: Exception) {
+            status.text = "Could not open photo: ${error.message}"
+        }
+    }
+
+    private fun downloadStreamingModel() {
+        val locale = sourceOptions[source.selectedItemPosition].second
+        if (!StreamingMultilingualAsr.supports(locale)) {
+            modelStatus.text = "This language is not supported by the downloaded streaming model."
+            return
+        }
+        modelButton.isEnabled = false
+        modelProgress.progress = 0
+        modelStatus.text = "Preparing the streaming model…"
+        Thread {
+            val asr = StreamingMultilingualAsr(this, locale)
+            try {
+                asr.prepare(
+                    onStatus = { message -> runOnUiThread { modelStatus.text = message } },
+                    onProgress = { downloaded, total ->
+                        val percent = if (total <= 0L) 0 else ((downloaded * 100L) / total).toInt()
+                        val downloadedMb = downloaded / (1024L * 1024L)
+                        val totalMb = total / (1024L * 1024L)
+                        runOnUiThread {
+                            modelProgress.progress = percent.coerceIn(0, 100)
+                            modelStatus.text = "AI model download: $percent%  •  $downloadedMb / $totalMb MB"
+                        }
+                    }
+                )
+                runOnUiThread {
+                    modelProgress.progress = 100
+                    modelStatus.text = "Streaming AI model ready. It stays on this phone during normal app updates."
+                }
+            } catch (e: Exception) {
+                runOnUiThread {
+                    modelStatus.text = "Model setup failed: ${e.message ?: "Check internet and storage"}"
+                }
+            } finally {
+                asr.close()
+                runOnUiThread { modelButton.isEnabled = true }
+            }
+        }.start()
     }
 
     private fun ensurePermissionsAndOverlay(): Boolean {
@@ -265,6 +622,10 @@ class MainActivity : Activity() {
     @Deprecated("Android activity result API")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == REQUEST_PHOTO) {
+            if (resultCode == RESULT_OK && data?.data != null) recognizePhoto(data.data!!)
+            return
+        }
         if (requestCode != REQUEST_PLAYBACK_CAPTURE) return
         if (resultCode != RESULT_OK || data == null) {
             status.text = "Audio capture was not approved."
@@ -280,5 +641,6 @@ class MainActivity : Activity() {
 
     companion object {
         private const val REQUEST_PLAYBACK_CAPTURE = 12
+        private const val REQUEST_PHOTO = 13
     }
 }

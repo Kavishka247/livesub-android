@@ -61,6 +61,10 @@ class SubtitleOverlayService : Service() {
     private var translator: Translator? = null
     private var languageIdentifier: LanguageIdentifier? = null
     private var translatorLanguagePair: String? = null
+    // Keep one model download in flight and always translate the newest partial phrase.
+    private var translatorReadyPair: String? = null
+    private var translatorDownloadInProgressPair: String? = null
+    private var pendingLocalTranslation: Triple<String, String, Long>? = null
     @Volatile private var translationRequestId = 0L
     private var sourceLocale = "auto"
     private var targetLocale = "si-LK"
@@ -71,6 +75,7 @@ class SubtitleOverlayService : Service() {
     private var lastPhrase = ""
     private val mainHandler = Handler(Looper.getMainLooper())
     private var active = false
+    @Volatile private var hasDisplayedSubtitle = false
 
     private var mediaProjection: MediaProjection? = null
     private var projectionCallback: MediaProjection.Callback? = null
@@ -96,6 +101,9 @@ class SubtitleOverlayService : Service() {
         when (intent?.action) {
             ACTION_START -> {
                 promoteToForeground(false)
+                translationRequestId++
+                hasDisplayedSubtitle = false
+                pendingLocalTranslation = null
                 sourceLocale = intent.getStringExtra(EXTRA_SOURCE) ?: "auto"
                 autoDetectSource = sourceLocale == "auto"
                 speechLanguageDetected = false
@@ -108,6 +116,9 @@ class SubtitleOverlayService : Service() {
             }
             ACTION_START_PLAYBACK -> {
                 promoteToForeground(true)
+                translationRequestId++
+                hasDisplayedSubtitle = false
+                pendingLocalTranslation = null
                 sourceLocale = intent.getStringExtra(EXTRA_SOURCE) ?: "auto"
                 autoDetectSource = sourceLocale == "auto"
                 speechLanguageDetected = false
@@ -115,6 +126,11 @@ class SubtitleOverlayService : Service() {
                 targetLocale = intent.getStringExtra(EXTRA_TARGET) ?: "si-LK"
                 allowOnlineTranslation = intent.getBooleanExtra(EXTRA_ALLOW_ONLINE_TRANSLATION, false)
                 lastPhrase = ""
+                lastStreamingPartialText = ""
+                lastStreamingTranslationAt = 0L
+                streamingDetectedSource = ""
+                streamingLanguageDetectionPending = false
+                lastStreamingLanguageCheckAt = 0L
                 stopPlaybackCapture()
                 beginPlaybackCapture(intent)
             }
@@ -213,6 +229,12 @@ class SubtitleOverlayService : Service() {
     }
 
     private fun showText(value: String) { subtitle?.post { subtitle?.text = SubtitleContextMemory.formatForOverlay(value) } }
+
+    private fun showTranslation(value: String) {
+        if (value.isBlank()) return
+        hasDisplayedSubtitle = true
+        showText(value)
+    }
 
     private fun beginRecognition() {
         if (!SpeechRecognizer.isRecognitionAvailable(this)) {
@@ -324,23 +346,71 @@ class SubtitleOverlayService : Service() {
             playbackRecord = record
             playbackMicRecord = null
 
-            record.startRecording()
-            if (record.recordingState != AudioRecord.RECORDSTATE_RECORDING)
-                throw IllegalStateException("Android did not start playback audio capture")
+            val hasStreamingAsr = StreamingMultilingualAsr.supports(sourceLocale)
             playbackCaptureActive = true
             val sessionId = ++playbackSessionId
             val preferences = getSharedPreferences("livesub_settings", MODE_PRIVATE)
             val endpoint = preferences.getString("translation_endpoint", "").orEmpty().trim().let { saved -> if (saved.isBlank() || saved.contains("livesub-translation.vercel.app") || saved.contains("livesub-translation.kavishkaakalanka274.workers.dev")) BuildConfig.LIVESUB_API_URL else saved }
             val apiKey = preferences.getString("translation_api_key", "").orEmpty()
-            if (endpoint.isBlank() || apiKey.isBlank())
-                throw IllegalStateException("Connect the LiveSub server and save its API key first.")
+            if (!hasStreamingAsr && (endpoint.isBlank() || apiKey.isBlank()))
+                throw IllegalStateException("This language needs a configured LiveSub server for standard audio recognition.")
 
-            // Wake the audio API while capture begins, so the first real chunk
-            // is less likely to pay a serverless cold-start penalty.
-            AudioChunkTranslationClient.warmup(endpoint, apiKey)
+            // Keep the existing Whisper chunk path only for languages without a supported local streaming model.
+            if (!hasStreamingAsr) AudioChunkTranslationClient.warmup(endpoint, apiKey)
 
             playbackThread = Thread({
                 val readBuffer = ByteArray(4096)
+                var multilingualAsr: StreamingMultilingualAsr? =
+                    if (hasStreamingAsr) StreamingMultilingualAsr(this, sourceLocale) else null
+                if (multilingualAsr != null) {
+                    mainHandler.post { showText("Downloading multilingual streaming model (about 682 MB, one time). Wi-Fi recommended…") }
+                    try {
+                        multilingualAsr!!.prepare(
+                            onStatus = { status ->
+                                mainHandler.post { showText(status) }
+                            },
+                            onProgress = { downloaded, total ->
+                                val percent = if (total <= 0L) 0 else (downloaded * 100L / total).toInt()
+                                val doneMb = downloaded / (1024L * 1024L)
+                                val totalMb = total / (1024L * 1024L)
+                                mainHandler.post {
+                                    showText("AI model download: $percent%  •  $doneMb / $totalMb MB")
+                                }
+                            }
+                        )
+                    } catch (modelError: Exception) {
+                        Log.w("LiveSubStreaming", "Multilingual streaming model unavailable", modelError)
+                        multilingualAsr?.close()
+                        multilingualAsr = null
+                        mainHandler.post {
+                            showText("Multilingual streaming model could not load. Check storage and internet.")
+                        }
+                    }
+                }
+                if (multilingualAsr == null && (endpoint.isBlank() || apiKey.isBlank())) {
+                    playbackCaptureActive = false
+                    try { record.release() } catch (_: Exception) {}
+                    if (playbackRecord === record) playbackRecord = null
+                    mainHandler.post { showText("Streaming ASR could not start. Check model download and free storage.") }
+                    return@Thread
+                }
+                if (!playbackCaptureActive || sessionId != playbackSessionId) {
+                    multilingualAsr?.close()
+                    try { record.release() } catch (_: Exception) {}
+                    return@Thread
+                }
+                try {
+                    record.startRecording()
+                    if (record.recordingState != AudioRecord.RECORDSTATE_RECORDING)
+                        throw IllegalStateException("Android did not start playback audio capture")
+                } catch (startError: Exception) {
+                    multilingualAsr?.close()
+                    playbackCaptureActive = false
+                    try { record.release() } catch (_: Exception) {}
+                    if (playbackRecord === record) playbackRecord = null
+                    mainHandler.post { showText("Could not start audio capture: ${startError.message ?: "unknown error"}") }
+                    return@Thread
+                }
                 // Whisper needs enough speech context; 1.8-second windows produced
                 // badly garbled transcripts in the real-audio evaluation.
                 // Use 4-second windows with 0.5-second overlap to retain boundary words.
@@ -353,6 +423,12 @@ class SubtitleOverlayService : Service() {
                         val count = record.read(readBuffer, 0, readBuffer.size, AudioRecord.READ_BLOCKING)
                         if (count > 0) {
                             val usable = count and -2
+                            val multiEngine = multilingualAsr
+                            if (multiEngine != null) {
+                                multiEngine.accept(readBuffer, usable) { update ->
+                                    handleStreamingMultilingualUpdate(update.text, update.isFinal)
+                                }
+                            } else {
                             var offset = 0
                             while (offset < usable) {
                                 val copy = minOf(chunkSize - filled, usable - offset)
@@ -367,6 +443,7 @@ class SubtitleOverlayService : Service() {
                                     filled = overlapBytes
                                 }
                             }
+                            }
                         } else if (count < 0) {
                             throw IllegalStateException("Playback audio read failed: $count")
                         }
@@ -377,9 +454,10 @@ class SubtitleOverlayService : Service() {
                 } finally {
                     // Send the final partial window when it contains at least 0.5 s
                     // of speech audio; otherwise the end of every session is lost.
-                    if (filled >= SAMPLE_RATE && sessionId == playbackSessionId) {
+                    if (multilingualAsr == null && filled >= SAMPLE_RATE && sessionId == playbackSessionId) {
                         submitAudioChunk(chunk.copyOf(filled), endpoint, apiKey, sessionId)
                     }
+                    multilingualAsr?.close()
                     playbackCaptureActive = false
                     try { record.stop() } catch (_: Exception) {}
                     try { record.release() } catch (_: Exception) {}
@@ -391,6 +469,77 @@ class SubtitleOverlayService : Service() {
             showText("Could not start internal audio: ${e.message ?: "unsupported device"}")
             stopPlaybackCapture()
             stopSelf()
+        }
+    }
+
+    @Volatile private var lastStreamingPartialText = ""
+    @Volatile private var lastStreamingTranslationAt = 0L
+    @Volatile private var streamingDetectedSource = ""
+    @Volatile private var streamingLanguageDetectionPending = false
+    @Volatile private var lastStreamingLanguageCheckAt = 0L
+
+    private fun handleStreamingEnglishUpdate(transcript: String, isFinal: Boolean) {
+        val cleaned = transcript.trim()
+        if (cleaned.isBlank() || cleaned == lastStreamingPartialText && !isFinal) return
+        val now = System.currentTimeMillis()
+        if (!isFinal && now - lastStreamingTranslationAt < 650L) return
+        lastStreamingPartialText = cleaned
+        lastStreamingTranslationAt = now
+        // Re-translate the growing hypothesis with phrase context; do not translate isolated tokens.
+        translateRecognizedPhrase(cleaned, "en")
+        if (isFinal) {
+            Log.i("LiveSubStreaming", "Final English segment: ${cleaned.take(180)}")
+            lastStreamingPartialText = ""
+        }
+    }
+
+    private fun handleStreamingMultilingualUpdate(transcript: String, isFinal: Boolean) {
+        val cleaned = transcript.trim()
+        if (cleaned.isBlank() || (cleaned == lastStreamingPartialText && !isFinal)) return
+        val now = System.currentTimeMillis()
+        if (!isFinal && now - lastStreamingTranslationAt < 650L) return
+        lastStreamingPartialText = cleaned
+        lastStreamingTranslationAt = now
+
+        if (!autoDetectSource) {
+            translateRecognizedPhrase(cleaned, sourceLocale)
+        } else {
+            val scriptLanguage = detectIndicScriptLanguage(cleaned)
+            if (scriptLanguage != null) {
+                streamingDetectedSource = scriptLanguage
+                sourceLocale = scriptLanguage
+                speechLanguageDetected = true
+                translateRecognizedPhrase(cleaned, scriptLanguage)
+            } else if (streamingDetectedSource.isNotBlank()) {
+                translateRecognizedPhrase(cleaned, streamingDetectedSource)
+            } else if (cleaned.length >= 12 && !streamingLanguageDetectionPending &&
+                now - lastStreamingLanguageCheckAt >= 1200L) {
+                streamingLanguageDetectionPending = true
+                lastStreamingLanguageCheckAt = now
+                val candidate = cleaned
+                try {
+                    if (languageIdentifier == null) languageIdentifier = LanguageIdentification.getClient()
+                    languageIdentifier?.identifyLanguage(candidate)
+                        ?.addOnSuccessListener { detected ->
+                            streamingLanguageDetectionPending = false
+                            if (!detected.isNullOrBlank() && detected != "und") {
+                                streamingDetectedSource = detected
+                                sourceLocale = detected
+                                speechLanguageDetected = true
+                                val latest = lastStreamingPartialText.ifBlank { candidate }
+                                translateRecognizedPhrase(latest, detected)
+                            }
+                        }
+                        ?.addOnFailureListener { streamingLanguageDetectionPending = false }
+                } catch (_: Exception) {
+                    streamingLanguageDetectionPending = false
+                }
+            }
+        }
+
+        if (isFinal) {
+            Log.i("LiveSubStreaming", "Final multilingual segment: ${cleaned.take(180)}")
+            lastStreamingPartialText = ""
         }
     }
 
@@ -418,7 +567,7 @@ class SubtitleOverlayService : Service() {
                     Log.i("LiveSubTest", "Translated subtitle source=${subtitleResult.sourceLanguage} transcript=${sourceText.take(220)} translation=${translated.take(300)}")
                     mainHandler.post {
                         if (sessionId == playbackSessionId) {
-                            showText(SubtitleContextMemory.formatForOverlay(translated))
+                            showTranslation(SubtitleContextMemory.formatForOverlay(translated))
                         }
                     }
                 }
@@ -471,7 +620,7 @@ class SubtitleOverlayService : Service() {
                 translationResult.onSuccess { translated ->
                     if (translated.isNotBlank()) {
                         contextMemory.remember(transcript, translated)
-                        showText(SubtitleContextMemory.formatForOverlay(translated))
+                        showTranslation(SubtitleContextMemory.formatForOverlay(translated))
                     }
                 }.onFailure { error ->
                     showText("Translation unavailable. Waiting for the next sentence…")
@@ -623,26 +772,47 @@ class SubtitleOverlayService : Service() {
         val endpoint = preferences.getString("translation_endpoint", "").orEmpty().trim().let { saved -> if (saved.isBlank() || saved.contains("livesub-translation.vercel.app") || saved.contains("livesub-translation.kavishkaakalanka274.workers.dev")) BuildConfig.LIVESUB_API_URL else saved }
         val apiKey = preferences.getString("translation_api_key", "").orEmpty()
         if (endpoint.isNotEmpty() && apiKey.isNotBlank()) {
-            showText("Translating with LiveSub AI…")
-            SelfHostedTranslationClient.translate(
+            if (!hasDisplayedSubtitle) showText("Listening… waiting for translated subtitles")
+            SelfHostedTranslationClient.translateStreaming(
                 endpoint,
                 apiKey,
                 phrase,
                 targetLocale,
                 sourceTag,
-                contextMemory.recentSourceDialogue()
+                contextMemory.recentSourceDialogue(),
+                { partial ->
+                    mainHandler.post {
+                        if (requestId == translationRequestId) {
+                            showTranslation(SubtitleContextMemory.formatForOverlay(partial))
+                        }
+                    }
+                }
             ) { result ->
                 mainHandler.post {
                     result.onSuccess { translated ->
-                        contextMemory.remember(phrase, translated)
-                        showText(SubtitleContextMemory.formatForOverlay(translated))
-                    }.onFailure {
                         if (requestId == translationRequestId) {
-                            translateWithOnDeviceModel(phrase, sourceTag, requestId)
+                            contextMemory.remember(phrase, translated)
+                            showTranslation(SubtitleContextMemory.formatForOverlay(translated))
+                        }
+                    }.onFailure { error ->
+                        if (requestId == translationRequestId) {
+                            val localTarget = TranslateLanguage.fromLanguageTag(targetLocale.substringBefore("-"))
+                            if (localTarget == null) {
+                                Log.w("LiveSubTranslation", "AI translation failed", error)
+                                if (!hasDisplayedSubtitle) {
+                                    showText("LiveSub AI translation failed: ${error.message ?: "server unavailable"}. Check the AI server and API key.")
+                                }
+                            } else {
+                                translateWithOnDeviceModel(phrase, sourceTag, requestId)
+                            }
                         }
                     }
                 }
             }
+            return
+        }
+        if (TranslateLanguage.fromLanguageTag(targetLocale.substringBefore("-")) == null) {
+            if (!hasDisplayedSubtitle) showText("This target language needs the LiveSub AI server. Configure its HTTPS address and API key in settings.")
             return
         }
         translateWithOnDeviceModel(phrase, sourceTag, requestId)
@@ -658,14 +828,17 @@ class SubtitleOverlayService : Service() {
         }
         if (from == to) {
             contextMemory.remember(phrase, phrase)
-            showText(phrase)
+            showTranslation(phrase)
             return
         }
-        showText("Translating…")
+
         try {
             val pair = "${sourceTag.substringBefore("-")}->${targetLocale.substringBefore("-")}"
             if (translator == null || translatorLanguagePair != pair) {
                 translator?.close()
+                translatorReadyPair = null
+                translatorDownloadInProgressPair = null
+                pendingLocalTranslation = null
                 translator = Translation.getClient(
                     TranslatorOptions.Builder().setSourceLanguage(from).setTargetLanguage(to).build()
                 )
@@ -675,28 +848,59 @@ class SubtitleOverlayService : Service() {
                 showText("Translation is unavailable.")
                 return
             }
-            activeTranslator.downloadModelIfNeeded().addOnSuccessListener {
-                if (requestId != translationRequestId) return@addOnSuccessListener
-                activeTranslator.translate(phrase).addOnSuccessListener { result ->
-                    if (requestId == translationRequestId) {
-                        contextMemory.remember(phrase, result)
-                        showText(result)
+
+            // While the language pack downloads, replace the queued text with the
+            // newest growing ASR hypothesis instead of starting overlapping downloads.
+            if (translatorReadyPair != pair) {
+                pendingLocalTranslation = Triple(phrase, sourceTag, requestId)
+                if (translatorDownloadInProgressPair == pair) return
+
+                translatorDownloadInProgressPair = pair
+                if (!hasDisplayedSubtitle) showText("Preparing offline translation model…")
+                activeTranslator.downloadModelIfNeeded()
+                    .addOnSuccessListener {
+                        if (translator !== activeTranslator || translatorLanguagePair != pair) return@addOnSuccessListener
+                        translatorReadyPair = pair
+                        translatorDownloadInProgressPair = null
+                        val pending = pendingLocalTranslation
+                        pendingLocalTranslation = null
+                        if (pending != null && pending.second.substringBefore("-") + "->" + targetLocale.substringBefore("-") == pair) {
+                            translateOnDeviceNow(activeTranslator, pending.first, pending.third)
+                        }
                     }
-                }.addOnFailureListener {
-                    if (requestId == translationRequestId) {
-                        if (allowOnlineTranslation) translateOnline(phrase, sourceTag, targetLocale, requestId)
-                        else showText("Local translation failed. Online translation is not enabled.")
+                    .addOnFailureListener {
+                        if (translator !== activeTranslator || translatorLanguagePair != pair) return@addOnFailureListener
+                        translatorDownloadInProgressPair = null
+                        val pending = pendingLocalTranslation
+                        pendingLocalTranslation = null
+                        if (pending != null && pending.third == translationRequestId) {
+                            if (allowOnlineTranslation) translateOnline(pending.first, pending.second, targetLocale, pending.third)
+                            else showText("Could not download the offline translation model.")
+                        }
                     }
-                }
-            }.addOnFailureListener {
-                if (requestId == translationRequestId) {
-                    if (allowOnlineTranslation) translateOnline(phrase, sourceTag, targetLocale, requestId)
-                    else showText("Could not download the translation model.")
-                }
+                return
             }
+
+            translateOnDeviceNow(activeTranslator, phrase, requestId)
         } catch (_: Exception) {
             if (requestId == translationRequestId) showText("Translation is unavailable.")
         }
+    }
+
+    private fun translateOnDeviceNow(activeTranslator: Translator, phrase: String, requestId: Long) {
+        activeTranslator.translate(phrase)
+            .addOnSuccessListener { result ->
+                if (requestId == translationRequestId) {
+                    contextMemory.remember(phrase, result)
+                    showTranslation(result)
+                }
+            }
+            .addOnFailureListener {
+                if (requestId == translationRequestId) {
+                    if (allowOnlineTranslation) translateOnline(phrase, sourceLocale, targetLocale, requestId)
+                    else showText("Local translation failed. Online translation is not enabled.")
+                }
+            }
     }
 
     private fun translateOnline(phrase: String, sourceTag: String, targetTag: String, requestId: Long) {
@@ -706,7 +910,7 @@ class SubtitleOverlayService : Service() {
             showText("Sentence is too long for the free online translation service.")
             return
         }
-        showText("Translating online…")
+        if (!hasDisplayedSubtitle) showText("Waiting for online translation…")
         Thread({
             var connection: HttpURLConnection? = null
             try {
@@ -752,6 +956,9 @@ class SubtitleOverlayService : Service() {
         translationRequestId++
         translator?.close()
         translator = null
+        translatorReadyPair = null
+        translatorDownloadInProgressPair = null
+        pendingLocalTranslation = null
         languageIdentifier?.close()
         languageIdentifier = null
         translatorLanguagePair = null

@@ -7,8 +7,8 @@ import java.net.HttpURLConnection
 import java.net.URI
 import java.net.URL
 import java.nio.charset.StandardCharsets
-import java.util.TreeMap
 import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicLong
@@ -19,7 +19,7 @@ data class AudioSubtitleResult(
     val sourceLanguage: String
 )
 
-/** Cloudflare Workers AI two-stage pipeline: Whisper transcription, then M2M100 translation. */
+/** Cloud ASR fallback for source languages without the on-device streaming model. */
 object AudioChunkTranslationClient {
     fun warmup(endpoint: String, apiKey: String) {
         Thread({
@@ -45,7 +45,7 @@ object AudioChunkTranslationClient {
             uri.query == null && uri.fragment == null) {
             "Enter a valid HTTPS LiveSub server address"
         }
-        val connection = (URL("$base$path").openConnection() as HttpURLConnection)
+        val connection = URL("$base$path").openConnection() as HttpURLConnection
         try {
             connection.requestMethod = method
             connection.connectTimeout = 6000
@@ -73,30 +73,23 @@ object AudioChunkTranslationClient {
     }
 
     private val sequence = AtomicLong(0L)
-    private val deliveryLock = Any()
-    private val completed = TreeMap<Long, Pair<(Result<AudioSubtitleResult>) -> Unit, Result<AudioSubtitleResult>>>()
-    private var nextDelivery = 0L
+    private val latestRequestId = AtomicLong(-1L)
+    private val submissionLock = Any()
 
-    private fun deliverInOrder(
-        id: Long,
-        callback: (Result<AudioSubtitleResult>) -> Unit,
-        result: Result<AudioSubtitleResult>
-    ) {
-        synchronized(deliveryLock) {
-            completed[id] = callback to result
-            while (true) {
-                val ready = completed.remove(nextDelivery) ?: break
-                nextDelivery++
-                ready.first(ready.second)
-            }
-        }
-    }
-
+    // One active request plus one newest pending request. When a slow Whisper
+    // request falls behind, discard the older pending chunk rather than
+    // translating audio from many seconds ago.
     private val requests = ThreadPoolExecutor(
         1, 1, 0L, TimeUnit.MILLISECONDS,
-        LinkedBlockingQueue<Runnable>(8),
+        LinkedBlockingQueue<Runnable>(1),
         { task -> Thread(task, "LiveSubAudioSubtitle").apply { isDaemon = true } },
-        ThreadPoolExecutor.AbortPolicy()
+        { task, executor ->
+            if (executor.isShutdown) throw RejectedExecutionException("Audio translation worker is stopped")
+            executor.queue.poll()
+            if (!executor.queue.offer(task)) {
+                throw RejectedExecutionException("Could not queue the newest audio chunk")
+            }
+        }
     )
 
     fun translateAudio(
@@ -110,58 +103,55 @@ object AudioChunkTranslationClient {
         callback: (Result<AudioSubtitleResult>) -> Unit
     ) {
         val requestId = sequence.getAndIncrement()
-        try {
-            requests.execute {
-                try {
-                    if (!sessionIsCurrent()) {
-                        deliverInOrder(requestId, callback,
-                            Result.failure(IllegalStateException("Audio session changed; old audio ignored.")))
-                        return@execute
+        latestRequestId.set(requestId)
+        fun complete(result: Result<AudioSubtitleResult>) {
+            if (latestRequestId.get() == requestId && sessionIsCurrent()) callback(result)
+        }
+
+        val task = Runnable {
+            try {
+                if (latestRequestId.get() != requestId || !sessionIsCurrent()) return@Runnable
+                val transcribeBody = JSONObject().apply {
+                    put("audio_base64", Base64.encodeToString(pcm, Base64.NO_WRAP))
+                    val selectedSource = sourceLanguageProvider()
+                    if (selectedSource.isNotBlank() && selectedSource != "auto") {
+                        put("source_language", selectedSource.substringBefore("-"))
                     }
-                    val transcribeBody = JSONObject().apply {
-                        put("audio_base64", Base64.encodeToString(pcm, Base64.NO_WRAP))
-                        val selectedSource = sourceLanguageProvider()
-                        if (selectedSource.isNotBlank() && selectedSource != "auto") {
-                            put("source_language", selectedSource.substringBefore("-"))
-                        }
-                        put("recent_context", JSONArray(recentContextProvider().takeLast(3)))
-                    }.toString()
-                    val asr = request(endpoint, "/transcribe", apiKey, "POST", transcribeBody, 30000)
-                    val transcript = asr.optString("recognized_text").trim()
-                    var detected = asr.optString("source_language").trim().substringBefore("-").lowercase()
-                    if (detected.isBlank()) detected = sourceLanguageProvider().substringBefore("-").lowercase()
-                    if (transcript.isBlank()) {
-                        deliverInOrder(requestId, callback,
-                            Result.failure(IllegalStateException("Whisper did not detect speech in this audio chunk.")))
-                        return@execute
-                    }
-                    if (detected.isBlank() || detected == "auto" || detected == "und") {
-                        deliverInOrder(requestId, callback,
-                            Result.failure(IllegalStateException("Speech was transcribed, but its language was not detected. Select the spoken language manually and retry.")))
-                        return@execute
-                    }
-                    val translateBody = JSONObject().apply {
-                        put("text", transcript.take(1200))
-                        put("source_language", detected)
-                        put("target_language", targetLanguage.substringBefore("-"))
-                        put("recent_context", JSONArray(recentContextProvider().takeLast(3)))
-                    }.toString()
-                    val translated = request(endpoint, "/translate", apiKey, "POST", translateBody, 30000)
-                        .optString("translated_text").trim()
-                    if (translated.isBlank()) error("Translation model returned an empty result")
-                    if (!sessionIsCurrent()) {
-                        deliverInOrder(requestId, callback,
-                            Result.failure(IllegalStateException("Audio session changed; old result ignored.")))
-                    } else {
-                        deliverInOrder(requestId, callback,
-                            Result.success(AudioSubtitleResult(transcript, translated, detected)))
-                    }
-                } catch (error: Exception) {
-                    deliverInOrder(requestId, callback, Result.failure(error))
+                    put("recent_context", JSONArray(recentContextProvider().takeLast(3)))
+                }.toString()
+                val asr = request(endpoint, "/transcribe", apiKey, "POST", transcribeBody, 30000)
+                if (latestRequestId.get() != requestId || !sessionIsCurrent()) return@Runnable
+                val transcript = asr.optString("recognized_text").trim()
+                var detected = asr.optString("source_language").trim().substringBefore("-").lowercase()
+                if (detected.isBlank()) detected = sourceLanguageProvider().substringBefore("-").lowercase()
+                if (transcript.isBlank()) {
+                    complete(Result.failure(IllegalStateException("Speech was not detected in this audio window.")))
+                    return@Runnable
                 }
+                if (detected.isBlank() || detected == "auto" || detected == "und") {
+                    complete(Result.failure(IllegalStateException("Speech was transcribed, but its language was not detected. Select the spoken language manually and retry.")))
+                    return@Runnable
+                }
+                val translateBody = JSONObject().apply {
+                    put("text", transcript.take(1200))
+                    put("source_language", detected)
+                    put("target_language", targetLanguage.substringBefore("-"))
+                    put("recent_context", JSONArray(recentContextProvider().takeLast(3)))
+                }.toString()
+                val translated = request(endpoint, "/translate", apiKey, "POST", translateBody, 30000)
+                    .optString("translated_text").trim()
+                if (translated.isBlank()) error("Translation model returned an empty result")
+                complete(Result.success(AudioSubtitleResult(transcript, translated, detected)))
+            } catch (error: Exception) {
+                complete(Result.failure(error))
+            }
+        }
+        try {
+            synchronized(submissionLock) {
+                requests.execute(task)
             }
         } catch (error: Exception) {
-            deliverInOrder(requestId, callback, Result.failure(error))
+            complete(Result.failure(error))
         }
     }
 }
