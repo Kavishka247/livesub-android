@@ -356,9 +356,19 @@ class SubtitleOverlayService : Service() {
                 if (multilingualAsr != null) {
                     mainHandler.post { showText("Downloading multilingual streaming model (about 682 MB, one time). Wi-Fi recommended…") }
                     try {
-                        multilingualAsr!!.prepare(onStatus = { status ->
-                            mainHandler.post { showText(status) }
-                        })
+                        multilingualAsr!!.prepare(
+                            onStatus = { status ->
+                                mainHandler.post { showText(status) }
+                            },
+                            onProgress = { downloaded, total ->
+                                val percent = if (total <= 0L) 0 else (downloaded * 100L / total).toInt()
+                                val doneMb = downloaded / (1024L * 1024L)
+                                val totalMb = total / (1024L * 1024L)
+                                mainHandler.post {
+                                    showText("AI model download: $percent%  •  $doneMb / $totalMb MB")
+                                }
+                            }
+                        )
                     } catch (modelError: Exception) {
                         Log.w("LiveSubStreaming", "Multilingual streaming model unavailable", modelError)
                         multilingualAsr?.close()
