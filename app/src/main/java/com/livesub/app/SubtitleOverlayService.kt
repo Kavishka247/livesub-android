@@ -356,9 +356,9 @@ class SubtitleOverlayService : Service() {
                 if (multilingualAsr != null) {
                     mainHandler.post { showText("Downloading multilingual streaming model (about 682 MB, one time). Wi-Fi recommended…") }
                     try {
-                        multilingualAsr!!.prepare { status ->
+                        multilingualAsr!!.prepare(onStatus = { status ->
                             mainHandler.post { showText(status) }
-                        }
+                        })
                     } catch (modelError: Exception) {
                         Log.w("LiveSubStreaming", "Multilingual streaming model unavailable", modelError)
                         multilingualAsr?.close()
