@@ -244,7 +244,7 @@ class MainActivity : Activity() {
         Thread {
             var connection: HttpURLConnection? = null
             try {
-                connection = (URL("https://api.github.com/repos/Kavishka247/livesub-android/releases?per_page=1").openConnection() as HttpURLConnection).apply {
+                connection = (URL("https://api.github.com/repos/Kavishka247/livesub-android/releases?per_page=30").openConnection() as HttpURLConnection).apply {
                     connectTimeout = 15000
                     readTimeout = 20000
                     setRequestProperty("Accept", "application/vnd.github+json")
@@ -253,10 +253,18 @@ class MainActivity : Activity() {
                 if (connection.responseCode !in 200..299) error("GitHub returned HTTP ${connection.responseCode}")
                 val releases = JSONArray(connection.inputStream.bufferedReader().use { it.readText() })
                 if (releases.length() == 0) error("No published LiveSub update is available yet.")
-                val release = releases.getJSONObject(0)
+                var selectedRelease: org.json.JSONObject? = null
+                var remoteCode = -1L
+                for (i in 0 until releases.length()) {
+                    val candidate = releases.getJSONObject(i)
+                    val candidateCode = candidate.optString("tag_name").removePrefix("build-").toLongOrNull() ?: continue
+                    if (candidateCode > remoteCode) {
+                        remoteCode = candidateCode
+                        selectedRelease = candidate
+                    }
+                }
+                val release = selectedRelease ?: error("No valid LiveSub app release was found.")
                 val tag = release.optString("tag_name")
-                val remoteCode = tag.removePrefix("build-").toLongOrNull()
-                    ?: error("The latest release does not contain a valid app version.")
                 @Suppress("DEPRECATION")
                 val currentInfo = packageManager.getPackageInfo(packageName, 0)
                 val currentCode = if (Build.VERSION.SDK_INT >= 28) currentInfo.longVersionCode else currentInfo.versionCode.toLong()
