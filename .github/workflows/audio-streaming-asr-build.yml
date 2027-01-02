@@ -3,6 +3,8 @@ name: LiveSub streaming ASR Android build
 on:
   push:
     branches: [ audio-streaming-asr, complete-app-progress-update ]
+    paths-ignore:
+      - '.github/workflows/audio-streaming-asr-build.yml'
   workflow_dispatch:
 
 permissions:
@@ -24,16 +26,18 @@ jobs:
       # Persist the CI debug signing key between builds so in-app updates
       # are signed by the same certificate. Do not clear this cache.
       - name: Restore stable debug signing key
+        id: signing-key-cache
         uses: actions/cache@v4
         with:
           path: .ci/livesub-debug.keystore
           key: livesub-ci-signing-key-v1
-      - name: Create stable signing key on first build
+      - name: Verify stable signing key is available
         run: |
-          mkdir -p .ci
-          if [ ! -f .ci/livesub-debug.keystore ]; then
-            keytool -genkeypair -v -keystore .ci/livesub-debug.keystore -storepass livesub-ci -alias livesub -keypass livesub-ci -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=LiveSub CI Debug, OU=Android, O=LiveSub, L=Colombo, ST=Western, C=LK"
+          if [ ! -s .ci/livesub-debug.keystore ]; then
+            echo "ERROR: The existing LiveSub signing key cache is missing. Refusing to generate a new key because that would make updates incompatible with already-installed apps."
+            exit 1
           fi
+          keytool -list -keystore .ci/livesub-debug.keystore -storepass livesub-ci -alias livesub
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
