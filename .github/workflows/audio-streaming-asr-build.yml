@@ -26,8 +26,14 @@ jobs:
       - name: Restore stable debug signing key
         uses: actions/cache@v4
         with:
-          path: ~/.android/debug.keystore
-          key: livesub-debug-keystore-v1
+          path: .ci/livesub-debug.keystore
+          key: livesub-ci-signing-key-v1
+      - name: Create stable signing key on first build
+        run: |
+          mkdir -p .ci
+          if [ ! -f .ci/livesub-debug.keystore ]; then
+            keytool -genkeypair -v -keystore .ci/livesub-debug.keystore -storepass livesub-ci -alias livesub -keypass livesub-ci -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=LiveSub CI Debug, OU=Android, O=LiveSub, L=Colombo, ST=Western, C=LK"
+          fi
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
